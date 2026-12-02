@@ -1,0 +1,47 @@
+name: lara-go-app
+
+services:
+    lara-go-db:
+        container_name: lara-go-db
+        image: postgres:17
+        restart: unless-stopped
+        environment:
+            POSTGRES_USER: ${DB_USERNAME:-postgres}
+            POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+            POSTGRES_DB: ${DB_DATABASE:-laravel}
+        ports:
+            - '127.0.0.1:${DB_PORT:-5433}:5432'
+        volumes:
+            - postgres-data:/var/lib/postgresql/data
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+            interval: 5s
+            timeout: 5s
+            retries: 10
+
+    lara-go-redis:
+        container_name: lara-go-redis
+        image: redis:7
+        restart: unless-stopped
+        command: ['redis-server', '--appendonly', 'yes']
+        ports:
+            - '127.0.0.1:${REDIS_PORT:-6382}:6379'
+        volumes:
+            - redis-data:/data
+        healthcheck:
+            test: ['CMD', 'redis-cli', 'ping']
+            interval: 5s
+            timeout: 5s
+            retries: 10
+
+    lara-go-mailpit:
+        container_name: lara-go-mailpit
+        image: axllent/mailpit
+        restart: unless-stopped
+        ports:
+            - '127.0.0.1:${MAIL_PORT:-1025}:1025'
+            - '127.0.0.1:${MAILPIT_DASHBOARD_PORT:-8025}:8025'
+
+volumes:
+    postgres-data:
+    redis-data:

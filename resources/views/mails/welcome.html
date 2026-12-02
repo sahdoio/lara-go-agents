@@ -1,0 +1,9 @@
+{{template "mail::layout" .}}
+
+{{define "content"}}
+<h1>Welcome, {{.User.Name}}!</h1>
+<p style="white-space: pre-line">{{.Message}}</p>
+<p>An account was created for you with the email <strong>{{.User.Email}}</strong>. Ask the person who created it for your password, then sign in below.</p>
+
+{{template "mail::button" (dict "Label" "Sign in" "URL" (route "login"))}}
+{{end}}

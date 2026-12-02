@@ -1,0 +1,8 @@
+{{template "mail::layout" .}}
+
+{{define "content"}}
+<h1>Hi {{.User.Name}},</h1>
+<p>{{.Message}}</p>
+
+{{template "mail::button" (dict "Label" "See your tasks" "URL" (route "tasks.index"))}}
+{{end}}
