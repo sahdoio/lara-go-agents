@@ -78,7 +78,7 @@ Output of `laravel route:list` (or `go run . route:list`):
 
 | Method | URL | What it returns | Handler |
 |---|---|---|---|
-| `GET` | `/` | **Welcome screen** | `handlers/welcome` |
+| `GET` | `/` | Redirects to `/login` (a signed-in user then lands on `/dashboard`) | `route.Redirect` |
 | `GET` | `/login` | **Login screen** (guests only), route name `login` | `sessions.Create` |
 | `POST` | `/login` | Checks email + password, signs in, redirects to `/dashboard` (max 5 failed tries per minute) | `sessions.Store` |
 | `POST` | `/logout` | Signs out, redirects to `/login` | `sessions.Destroy` |
@@ -105,7 +105,7 @@ Output of `laravel route:list` (or `go run . route:list`):
 | `GET` | `/up` | Health check | `bootstrap/app.go` (`Health: "/up"`) |
 | any | anything else | **404 Error screen** | `route.Fallback(...)` in `routes/web.go` |
 
-`routes/web.go` has three groups: public (`/`), `auth.RedirectIfAuthenticated` (`/login`; a signed-in user goes to `/dashboard`), and `auth.Authenticate` (`/logout`, `/dashboard`, `/users…`, `/projects…`, `/notifications`, `/tasks`, `/conversations…`; a guest goes to `/login`, then back to the page they wanted).
+`routes/web.go` redirects `/` to `/login` and has two groups: `auth.RedirectIfAuthenticated` (`/login`; a signed-in user goes to `/dashboard`), and `auth.Authenticate` (`/logout`, `/dashboard`, `/users…`, `/projects…`, `/notifications`, `/tasks`, `/conversations…`; a guest goes to `/login`, then back to the page they wanted).
 
 `routes/api.go` holds JSON endpoints, automatically prefixed with `/api`, with no session.
 
@@ -113,9 +113,8 @@ Output of `laravel route:list` (or `go run . route:list`):
 
 | Screen | URL | File |
 |---|---|---|
-| Welcome | `/` | `resources/js/pages/Welcome.tsx` (with a **Log in** / **Dashboard** button) |
 | Error | any unknown URL | `resources/js/pages/Error.tsx` |
-| Login | `/login` | `resources/js/pages/auth/Login.tsx` |
+| Login | `/login` (also the home page) | `resources/js/pages/auth/Login.tsx`: split screen, the form on the left and a decorative panel with charts on the right (hidden on small screens) |
 | Dashboard | `/dashboard` | `resources/js/pages/Dashboard.tsx`: greeting banner, stat cards (users, open tasks, overdue, failed notifications), task progress by status, your open tasks with due badges, recent assistant chats, recent notifications, newest users. Data from `handlers/dashboard`, using `actions.SummarizeTasks` and `actions.ListOpenTasksFor` |
 | Users | `/users` | `resources/js/pages/Users/Index.tsx`: table, Edit/Delete, pagination |
 | Projects | `/projects` | `resources/js/pages/Projects/Index.tsx`: name, description, task count (links to the filtered Tasks list), Edit/Delete |
@@ -237,7 +236,7 @@ The system prompt tells the model today's date (so "Friday" becomes a date), who
 
 **Turning it on:** install [Ollama](https://ollama.com), run `ollama pull llama3.1`, and keep `AI_PROVIDER=ollama` in `.env` (free, no key). Other options (Groq, Claude) are in [AI.md](AI.md). The dev server reloads on `.env` changes. With `AI_PROVIDER=none` the chat still works and answers that the assistant isn't configured; if Ollama isn't running, it answers that it couldn't reach the model.
 
-Example messages: "Quais tarefas estão atrasadas?", "Crie a tarefa Revisar deploy no Infra para a Grace, para sexta", "Marque a tarefa do footer como concluída".
+Example messages: "Which tasks are overdue?", "Create the task Review deploy in Infra for Grace, due Friday", "Mark the footer task as done".
 
 **Adding a tool:** write an input struct (with `Rules()` if it needs validation) and a function `func(ctx, in) (any, error)` that calls an action, then add an `ai.NewTool(...)` entry in `taskassistant.Tools()`. Tests call tools directly (`taskassistant.Tools()`) and drive the agent with a scripted `llms.Model` (see `tests/feature/assistant_test.go`), so they never call the real API.
 
@@ -284,11 +283,11 @@ npm run dev                # Go server + queue worker + Vite, with auto-reload
 
 After that, `docker compose up -d` and `npm run dev` are all you need each day.
 
-Then open **http://localhost:8001** and log in with `test@example.com` / `password`. Emails land in Mailpit at http://localhost:8025. Common setup problems are listed in the [README](../README.md#problemas-comuns).
+Then open **http://localhost:8001** and log in with `test@example.com` / `password`. Emails land in Mailpit at http://localhost:8025. Common setup problems are listed in the [README](../README.md#common-problems).
 
 | Command | Purpose |
 |---|---|
-| `go test ./...` | Tests in `tests/feature/`: welcome, api, sessions (login/logout/throttle), dashboard, users (CRUD, validation, guests, self-delete), notifications (welcome email, record, failure, job), notifications page (list, filter), tasks (page, filters, assignment emails, overdue), assistant (tool loop with a scripted LLM, history, ownership, not-configured reply, tool validation) |
+| `go test ./...` | Tests in `tests/feature/`: api, sessions (home redirect, login/logout/throttle), dashboard, users (CRUD, validation, guests, self-delete), notifications (welcome email, record, failure, job), notifications page (list, filter), tasks (page, filters, assignment emails, overdue), assistant (tool loop with a scripted LLM, history, ownership, not-configured reply, tool validation) |
 | | Assertions use [testify](https://github.com/stretchr/testify): `require` stops the test (setup, errors), `assert` keeps going (checking values). HTTP/Inertia checks use the framework's own `AssertOK`, `AssertProp`, `AssertInvalid`, … |
 | `go vet ./...` / `gofmt -w .` | Lint / format Go |
 | `npm run types:check` / `npm run check` | Typecheck / lint the frontend |
