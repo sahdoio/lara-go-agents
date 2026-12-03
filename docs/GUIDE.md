@@ -16,7 +16,7 @@ It is a **full-stack app**:
 | Cache / queues (optional) | Redis 7 (Docker container `lara-go-redis`, port **6382**) | — |
 | Email (local) | Mailpit (Docker container `lara-go-mailpit`, SMTP **1025**, inbox at http://localhost:8025) | — |
 
-> The app has **login/logout, a dashboard with a sidebar menu, and a users CRUD** (list, create, edit, delete), all behind authentication.
+> The app is called **Taskpilot** (`APP_NAME` in `.env`). It has **login/logout, a dashboard, users and projects CRUDs, tasks, notifications, and an AI assistant chat**, all behind authentication.
 
 ## Tech stack
 
@@ -90,6 +90,12 @@ Output of `laravel route:list` (or `go run . route:list`):
 | `PUT/PATCH` | `/users/{user}` | Updates a user | `users.Update` |
 | `DELETE` | `/users/{user}` | Deletes a user (not yourself) | `users.Destroy` |
 | `GET` | `/notifications` | **Notifications list**, read-only (15 per page, `?status=pending\|sent\|failed`) | `notifications.Index` |
+| `GET` | `/projects` | **Projects list** with task counts (15 per page) | `projects.Index` |
+| `GET` | `/projects/create` | **New project form** | `projects.Create` |
+| `POST` | `/projects` | Creates a project | `projects.Store` |
+| `GET` | `/projects/{project}/edit` | **Edit project form** | `projects.Edit` |
+| `PUT/PATCH` | `/projects/{project}` | Updates a project | `projects.Update` |
+| `DELETE` | `/projects/{project}` | Deletes a project and its tasks | `projects.Destroy` |
 | `GET` | `/tasks` | **Tasks list**, read-only (`?project_id=…&status=todo\|in_progress\|done`) | `tasks.Index` |
 | `GET` | `/conversations` | **Assistant chat**, empty (new chat) | `conversations.Index` |
 | `POST` | `/conversations` | Starts a conversation with the first message, runs the agent | `conversations.Store` |
@@ -99,7 +105,7 @@ Output of `laravel route:list` (or `go run . route:list`):
 | `GET` | `/up` | Health check | `bootstrap/app.go` (`Health: "/up"`) |
 | any | anything else | **404 Error screen** | `route.Fallback(...)` in `routes/web.go` |
 
-`routes/web.go` has three groups: public (`/`), `auth.RedirectIfAuthenticated` (`/login`; a signed-in user goes to `/dashboard`), and `auth.Authenticate` (`/logout`, `/dashboard`, `/users…`, `/notifications`, `/tasks`, `/conversations…`; a guest goes to `/login`, then back to the page they wanted).
+`routes/web.go` has three groups: public (`/`), `auth.RedirectIfAuthenticated` (`/login`; a signed-in user goes to `/dashboard`), and `auth.Authenticate` (`/logout`, `/dashboard`, `/users…`, `/projects…`, `/notifications`, `/tasks`, `/conversations…`; a guest goes to `/login`, then back to the page they wanted).
 
 `routes/api.go` holds JSON endpoints, automatically prefixed with `/api`, with no session.
 
@@ -110,16 +116,17 @@ Output of `laravel route:list` (or `go run . route:list`):
 | Welcome | `/` | `resources/js/pages/Welcome.tsx` (with a **Log in** / **Dashboard** button) |
 | Error | any unknown URL | `resources/js/pages/Error.tsx` |
 | Login | `/login` | `resources/js/pages/auth/Login.tsx` |
-| Dashboard | `/dashboard` | `resources/js/pages/Dashboard.tsx`: total users and the 5 newest |
+| Dashboard | `/dashboard` | `resources/js/pages/Dashboard.tsx`: greeting banner, stat cards (users, open tasks, overdue, failed notifications), task progress by status, your open tasks with due badges, recent assistant chats, recent notifications, newest users. Data from `handlers/dashboard`, using `actions.SummarizeTasks` and `actions.ListOpenTasksFor` |
 | Users | `/users` | `resources/js/pages/Users/Index.tsx`: table, Edit/Delete, pagination |
+| Projects | `/projects` | `resources/js/pages/Projects/Index.tsx`: name, description, task count (links to the filtered Tasks list), Edit/Delete |
 | New user | `/users/create` | `resources/js/pages/Users/Create.tsx` |
 | Edit user | `/users/{id}/edit` | `resources/js/pages/Users/Edit.tsx`: leave the password blank to keep it |
 | Notifications | `/notifications` | `resources/js/pages/Notifications/Index.tsx`: read-only table (user, type, channel, status badge with the error if it failed, created/sent times), tabs All / Pending / Sent / Failed, pagination |
 
 | Tasks | `/tasks` | `resources/js/pages/Tasks/Index.tsx`: read-only table (project, assignee, status, due date in red when overdue), project and status tabs |
-| Assistant | `/conversations` | `resources/js/pages/Conversations/Index.tsx`: chat. Past conversations on the left, messages with the tools each reply used, Enter to send, "Thinking…" while the agent works |
+| Assistant | `/conversations` | `resources/js/pages/Conversations/Index.tsx`: chat. Past conversations on the left, suggestion cards on an empty chat, message bubbles with the tool results as tables and cards (`components/assistant/ToolResults.tsx`), a typing indicator while the agent works, an auto-growing composer (Enter sends, Shift+Enter adds a line) |
 
-Signed-in screens share `resources/js/layouts/AppLayout.tsx` (sidebar menu: Dashboard, Users, Notifications, Tasks, Assistant; current user, **Log out**, header, success message). Shared pieces live in `resources/js/components/` (`UserForm`, `Pagination`), types in `resources/js/types/index.ts`.
+Signed-in screens share `resources/js/layouts/AppLayout.tsx` (logo and app name, sidebar menu: Dashboard, Users, Projects, Tasks, Assistant, Notifications; a **View on GitHub** button; current user, **Log out**, header, success message). The icon is `public/favicon.svg`, with `public/favicon.ico` and `public/apple-touch-icon.png` exported from it for older browsers and iOS; `resources/views/app.html` links all three. Shared pieces live in `resources/js/components/` (`UserForm`, `Pagination`), types in `resources/js/types/index.ts`.
 
 Rules enforced on the server (`handlers/users/users.go`):
 
@@ -180,7 +187,7 @@ jobs.SendNotification.Handle ──► actions.DeliverNotification
 
 Why two steps? The record is written in the request, so it exists even if email is down. Sending happens on the queue, so the form doesn't wait for the mail server and failed sends are retried.
 
-**The welcome text is written by AI** with [LangChainGo](https://github.com/tmc/langchaingo), by default with **Llama running locally on Ollama** (free). `services.New` builds `services.From(ctx).LLM` from `AI_PROVIDER` (`ollama`, `groq`, `anthropic` or `none`) and `AI_MODEL`; see [AI.md](AI.md). `actions.WriteWelcomeMessage` asks for two or three sentences at low effort. The text is stored in `notifications.body` before sending, so retries resend the same text and the Notifications screen shows it. Without a provider, or if the AI call fails, a fixed text is used and a warning is logged: the email always goes out. Tests swap the LLM for `fake.NewFakeLLM`.
+**The welcome text is written by AI** with [LangChainGo](https://github.com/tmc/langchaingo), by default with **Llama running locally on Ollama** (free). `services.New` builds `services.From(ctx).LLM` from `AI_PROVIDER` (`ollama`, `groq`, `anthropic` or `none`) and `AI_MODEL`; see [AI.md](AI.md). `welcome.Write` (`ai/welcome/`) asks for two or three sentences at low effort. The text is stored in `notifications.body` before sending, so retries resend the same text and the Notifications screen shows it. Without a provider, or if the AI call fails, a fixed text is used and a warning is logged: the email always goes out. Tests swap the LLM for `fake.NewFakeLLM`.
 
 **Where the email goes**, chosen in `.env`:
 
@@ -205,13 +212,15 @@ A small task tracker (projects and tasks) that you manage by talking to an agent
 - Use cases in `actions/tasks.go`: `CreateProject`, `CreateTask`, `UpdateTaskStatus`, `AssignTask`, `ListTasks`, `NotifyTaskAssignee`.
 - **Assigning a task emails the assignee**, through the same notification chain as the welcome email: `listeners/tasks.go` reacts to `model.Created[Task]` (if it has an assignee) and `model.Updated[Task]` (only when `assignee_id` changed) → `actions.NotifyTaskAssignee` → `RecordNotification` (type `task_assigned`) → queue → `mails.TaskAssigned`.
 
-### The agent (`actions/`)
+### The agent (`ai/`)
 
 | File | What it holds |
 |---|---|
-| `actions/assistant_tools.go` | The tools: name, description, JSON schema, and a function that calls an action. Arguments are validated with `validation.For` rules; invalid input goes back to the model as `{"validation_errors": …}` so it can fix itself |
-| `actions/assistant.go` | `RunAssistant`: the loop. Sends the system prompt + conversation + tool definitions; while the model asks for tools, runs them and sends back the results; stops at plain text (max 10 rounds) |
-| `actions/conversations.go` | The use case behind the chat: `StartConversation` / `SendMessage` store the user message, run the agent on the whole history, store the reply and the tools it used |
+| `ai/taskassistant/tools.go` | The tools: name, description, JSON schema, and a function that calls an action. Arguments are validated with `validation.For` rules; invalid input goes back to the model as `{"validation_errors": …}` so it can fix itself |
+| `ai/agent.go` | `ai.Run`: the loop shared by every agent. Sends the system prompt + conversation + tool definitions; while the model asks for tools, runs them and sends back the results; stops at plain text (max 10 rounds) |
+| `ai/taskassistant/taskassistant.go` | The chat flow: `StartConversation` / `Send` store the user message (via `actions.AddMessage`), run the agent on the whole history, store the reply and the tools it used |
+| `ai/taskassistant/prompt.go` | The system prompt |
+| `actions/conversations.go` | The writes the chat needs: `CreateConversation`, `AddMessage`, `ConversationMessages` |
 
 Tools:
 
@@ -230,7 +239,7 @@ The system prompt tells the model today's date (so "Friday" becomes a date), who
 
 Example messages: "Quais tarefas estão atrasadas?", "Crie a tarefa Revisar deploy no Infra para a Grace, para sexta", "Marque a tarefa do footer como concluída".
 
-**Adding a tool:** write an input struct (with `Rules()` if it needs validation) and a function `func(ctx, in) (any, error)` that calls an action, then add a `tool(...)` entry in `AssistantTools()`. Tests call tools directly (`actions.AssistantTools()`) and drive the agent with a scripted `llms.Model` (see `tests/feature/assistant_test.go`), so they never call the real API.
+**Adding a tool:** write an input struct (with `Rules()` if it needs validation) and a function `func(ctx, in) (any, error)` that calls an action, then add an `ai.NewTool(...)` entry in `taskassistant.Tools()`. Tests call tools directly (`taskassistant.Tools()`) and drive the agent with a scripted `llms.Model` (see `tests/feature/assistant_test.go`), so they never call the real API.
 
 ## Database
 
@@ -258,14 +267,24 @@ Tests use their own copy of the database (`laraveltest.RefreshDatabase`), so the
 
 ## Running it
 
+You need Go 1.27+, Node.js 22.18+ (or 24.11+ / 26+), Docker with Compose, and [Ollama](https://ollama.com/download) for the AI.
+
+First time:
+
 ```sh
+git clone https://github.com/sahdoio/lara-go-agents.git taskpilot && cd taskpilot
+cp .env.example .env       # local defaults: Postgres on 5433, Mailpit, Ollama
+go run . key:generate      # fills APP_KEY
 docker compose up -d       # Postgres + Redis + Mailpit
-npm install                # first time only
-go run . migrate --seed    # first time only
+npm install
+ollama pull llama3.1       # ~4.9 GB, once; skip it and set AI_PROVIDER=none to run without AI
+go run . migrate --seed    # tables + the test user and sample projects/tasks
 npm run dev                # Go server + queue worker + Vite, with auto-reload
 ```
 
-Then open **http://localhost:8001** and log in with `test@example.com` / `password`.
+After that, `docker compose up -d` and `npm run dev` are all you need each day.
+
+Then open **http://localhost:8001** and log in with `test@example.com` / `password`. Emails land in Mailpit at http://localhost:8025. Common setup problems are listed in the [README](../README.md#problemas-comuns).
 
 | Command | Purpose |
 |---|---|
@@ -294,6 +313,7 @@ Full walkthrough: **[DEPLOY.md](DEPLOY.md)**. Key facts:
 | A JSON endpoint | Route in `routes/api.go` (served under `/api/...`) |
 | A table | Migration in `database/migrations/` (registered in `migrations.go`), model in `models/`, factory in `database/factories/` |
 | A CLI command | `commands/` |
-| A new ability for the assistant | A tool in `actions/assistant_tools.go` that calls an action |
+| A new ability for the assistant | A tool in `ai/taskassistant/tools.go` that calls an action |
+| A new AI agent | A package in `ai/<name>/` with its prompt, tools, and entry function |
 
 Framework docs for the installed version: `.agents/skills/writing-laravel-go-apps/scripts/docs-path.sh` prints the folder; online at https://laravel.com/go/docs.

@@ -27,6 +27,8 @@ export interface Project {
     id: number;
     name: string;
     description: string | null;
+    tasks_count?: number;
+    created_at?: string;
 }
 
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
@@ -48,7 +50,13 @@ export interface ChatMessage {
     role: 'user' | 'assistant';
     content: string;
     tools: string[] | null;
+    tool_results: ToolResult[] | null;
     created_at: string;
+}
+
+export interface ToolResult {
+    name: string;
+    result: unknown;
 }
 
 export interface Conversation {

@@ -11,4 +11,5 @@ var All = []db.Migration{
 	{Name: "2026_12_02_230400_create_projects_table", Run: createProjectsTable},
 	{Name: "2026_12_02_230406_create_tasks_table", Run: createTasksTable},
 	{Name: "2026_12_02_230409_create_conversations_table", Run: createConversationsTable},
+	{Name: "2026_12_02_235900_add_tool_results_to_messages_table", Run: addToolResultsToMessagesTable},
 }

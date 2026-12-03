@@ -7,8 +7,8 @@ Guia de como a IA entra nesta aplicação: o que é o LangChainGo, o que ele faz
 - **LangChainGo é uma lib** (dependência Go), não um módulo nem um serviço separado: `github.com/tmc/langchaingo v0.1.15` no `go.mod`. Não roda nada à parte: é compilada junto no binário.
 - O projeto usa **só o pacote `llms`** da lib: a interface `llms.Model` e os provedores `llms/openai` (para Ollama e Groq, que imitam a API da OpenAI) e `llms/anthropic` (Claude).
 - **Modelo padrão: Llama 3.1 rodando local no Ollama**: grátis, sem chave, e aceita tools (necessário para o agente).
-- **O loop do agente é nosso**, escrito à mão em `actions/assistant.go`. Não usamos `agents`, `chains` nem `memory` do LangChainGo. Assim o código fica curto, explícito e testável.
-- **O agente é uma action**: mora em `actions/` como qualquer caso de uso; as tools são adaptadores que chamam outras actions (ver [ARCHITECTURE.md](ARCHITECTURE.md)).
+- **O loop do agente é nosso**, escrito à mão em `ai/agent.go`. Não usamos `agents`, `chains` nem `memory` do LangChainGo. Assim o código fica curto, explícito e testável.
+- **Os agentes ficam em `ai/`**, um pacote por agente. As regras de negócio que eles usam ficam em `actions/`: as tools só chamam actions (ver [ARCHITECTURE.md](ARCHITECTURE.md)).
 - A IA aparece em **dois lugares**:
   1. **Texto do e-mail de boas-vindas**: uma chamada simples (um prompt, uma resposta).
   2. **Assistant**: um agente com ferramentas (tools) que lê e altera projetos e tarefas.
@@ -21,11 +21,14 @@ Guia de como a IA entra nesta aplicação: o que é o LangChainGo, o que ele faz
 | `go.mod` | A dependência `github.com/tmc/langchaingo` |
 | `services/services.go` | Escolhe o provedor pelo `AI_PROVIDER`, cria o cliente a partir do `.env` e guarda em `Services.LLM` |
 | `bootstrap/app.go` | Registra os serviços na app: `Services: laravel.BuildServices(services.New)` |
-| `actions/messages.go` | `WriteWelcomeMessage`: uso simples, um prompt e uma resposta |
-| `actions/notifications.go` | Chama `WriteWelcomeMessage` ao entregar a notificação de boas-vindas |
-| `actions/assistant.go` | `RunAssistant`: o loop do agente e o system prompt |
-| `actions/assistant_tools.go` | As ferramentas que o agente pode usar e a validação dos argumentos |
-| `actions/conversations.go` | `StartConversation` / `SendMessage`: grava mensagens, roda o agente e grava a resposta |
+| `ai/agent.go` | `ai.Run`: o loop LLM ↔ tools, comum a todos os agentes |
+| `ai/tool.go` | `ai.Tool`, `ai.NewTool` (valida os argumentos) e os helpers `Schema`, `Prop`, `Enum` |
+| `ai/taskassistant/taskassistant.go` | `StartConversation` / `Send`: grava a mensagem, roda o agente e grava a resposta |
+| `ai/taskassistant/prompt.go` | O system prompt do assistente de tarefas |
+| `ai/taskassistant/tools.go` | As tools do assistente: validam os argumentos e chamam actions |
+| `ai/welcome/welcome.go` | `welcome.Write`: o texto do e-mail de boas-vindas (um prompt, uma resposta) |
+| `actions/conversations.go` | As escritas do chat: `CreateConversation`, `AddMessage`, `ConversationMessages` |
+| `actions/notifications.go` | Chama `welcome.Write` ao entregar a notificação de boas-vindas |
 | `models/conversation.go` | `Conversation` e `Message` (histórico do chat, com as tools usadas em cada resposta) |
 | `database/migrations/2026_12_02_230409_create_conversations_table.go` | Tabelas `conversations` e `messages` |
 | `handlers/conversations/`, `handlers/conversationmessages/` | HTTP: abrir conversa, listar e enviar mensagem |
@@ -78,11 +81,11 @@ Para trocar: `ollama pull <modelo>` e `AI_MODEL=<modelo>` no `.env`.
 llm := services.From(ctx).LLM   // llms.Model, ou nil se a IA estiver desligada
 ```
 
-`LLM` é a interface `llms.Model`, não um cliente concreto. Por isso trocar de provedor não muda nada em `actions/`, e os testes conseguem trocar por um fake.
+`LLM` é a interface `llms.Model`, não um cliente concreto. Por isso trocar de provedor não muda nada em `actions/` nem em `ai/`, e os testes conseguem trocar por um fake.
 
 ## Uso 1: chamada simples (e-mail de boas-vindas)
 
-`actions/messages.go`:
+`ai/welcome/welcome.go`:
 
 ```go
 message, err := llms.GenerateFromSinglePrompt(ctx, llm, welcomePrompt(user),
@@ -119,27 +122,27 @@ O modelo nunca acessa o banco. Ele só **pede**, e quem executa é o nosso códi
 ```
 POST /conversations/{id}/messages
   └─ handlers/conversationmessages.Store
-       └─ actions.SendMessage                     (actions/conversations.go)
-            ├─ grava Message{role: user}
-            ├─ carrega o histórico inteiro da conversa
-            ├─ actions.RunAssistant(ctx, llm, user, history)   (actions/assistant.go)
+       └─ taskassistant.Send                      (ai/taskassistant/taskassistant.go)
+            ├─ actions.AddMessage(role: user)
+            ├─ actions.ConversationMessages: o histórico inteiro
+            ├─ ai.Run(ctx, llm, systemPrompt, history, Tools())   (ai/agent.go)
             │    ├─ monta: system prompt + histórico + definições das tools
             │    └─ loop (máx. 10 rodadas):
             │         llm.GenerateContent(...)
             │         ├─ sem tool calls → texto final, sai
             │         └─ com tool calls → runTool para cada uma,
             │                             anexa resultados e repete
-            └─ grava Message{role: assistant, content, tools: [nomes usados]}
+            └─ actions.AddMessage(role: assistant, content, tools: [nomes usados])
 ```
 
-Pontos do `actions/assistant.go`:
+Pontos do `ai/agent.go` e do assistente:
 
 - **`maxSteps = 10`**: limite de segurança contra loop infinito.
 - **`runTool` sempre devolve JSON** para o modelo, inclusive em erro (`{"error": "not found"}`), para que ele possa se corrigir em vez de a requisição quebrar.
-- **System prompt** (`systemPrompt`): passa a data de hoje (para "sexta" virar uma data), quem é o usuário (para "eu" funcionar), manda procurar IDs em vez de inventar, pedir esclarecimento se houver ambiguidade e responder no idioma do usuário.
+- **System prompt** (`ai/taskassistant/prompt.go`): passa a data de hoje (para "sexta" virar uma data), quem é o usuário (para "eu" funcionar), manda procurar IDs em vez de inventar, pedir esclarecimento se houver ambiguidade e responder no idioma do usuário.
 - **Recusa** (`StopReason == "refusal"`): responde uma mensagem fixa.
 
-### As ferramentas (`actions/assistant_tools.go`)
+### As ferramentas (`ai/taskassistant/tools.go`)
 
 | Tool | Faz | Chama |
 |---|---|---|
@@ -157,9 +160,37 @@ Cada tool tem:
 2. **Struct de entrada** com tags `json` e, se precisar, `Rules()` com as regras de validação do framework (`rule.Required`, `model.Exists[...]`, etc.).
 3. **Função** `func(ctx, in) (any, error)` que chama uma action.
 
-O helper genérico `tool[In]` faz o resto: decodifica o JSON do modelo em `In`, valida e, se for inválido, devolve `{"validation_errors": ...}` ao modelo (não é erro: o modelo lê e tenta de novo).
+O helper genérico `ai.NewTool[In]` faz o resto: decodifica o JSON do modelo em `In`, valida e, se for inválido, devolve `{"validation_errors": ...}` ao modelo (não é erro: o modelo lê e tenta de novo).
 
 E-mails e outros efeitos colaterais **não estão nas tools**. `create_task` só chama `actions.CreateTask`; o e-mail sai porque o listener de `model.Created[Task]` reage (ver "Notifications" no [GUIDE.md](GUIDE.md)). Então criar pela tela ou pelo agente dá o mesmo resultado.
+
+### Como as respostas aparecem na tela
+
+O resultado de cada tool é gravado junto da resposta (coluna `messages.tool_results`) e a tela do chat mostra **os dados reais** num componente próprio, logo abaixo do texto do modelo. O modelo só escreve uma ou duas frases; o prompt proíbe repetir dados, escrever JSON ou inventar resultados.
+
+| Tool | Como aparece |
+|---|---|
+| `list_tasks` | Tabela de tarefas (status, responsável, prazo, atrasadas em vermelho) |
+| `create_task`, `update_task_status`, `assign_task` | Cartão da tarefa |
+| `list_projects` / `list_users` | Lista; recolhida em "Looked up…" quando foi só uma consulta para achar IDs |
+| `create_project` | Cartão do projeto |
+| Tool sem view própria | Lista genérica de campos |
+| Erro ou `validation_errors` | Linha de aviso: "⚠ create_task failed: …" |
+
+Os componentes ficam em `resources/js/components/assistant/ToolResults.tsx`, no mapa `views`. **Tool nova = uma entrada nesse mapa** (se não tiver, cai na lista genérica).
+
+### Robustez com modelos pequenos (Llama 8B)
+
+O Llama 3.1 8B erra mais que modelos grandes. O código compensa:
+
+- **Nomes em vez de IDs**: o Llama inventa IDs em vez de procurá-los. Por isso as tools pedem `project`, `assignee` e `task` **pelo nome ou título** ("Website", "Grace", "Rotate keys"), e `.WithLookup(campo, busca)` converte para o ID. Nome exato ganha de parcial; se houver vários, o modelo recebe a lista e pergunta ao usuário. `"me"` (ou "eu", "mim", "minhas"…) vira o usuário atual. IDs continuam aceitos.
+- **"all"/"any"/vazio num filtro opcional**: o filtro é ignorado.
+- **Números como texto** (`"task": "3"`): `ai.NewTool` converte para o tipo do campo antes de validar.
+- **Tipo errado**: vira `validation_errors` com uma mensagem clara, e o modelo tenta de novo.
+- **Descrições dos parâmetros importam**: o modelo pequeno preenche todos os campos. A descrição de cada filtro diz quando deixá-lo vazio.
+- **Argumentos gravados**: cada item de `messages.tool_results` guarda `name`, `arguments` e `result`, então dá para ver no banco exatamente o que o modelo pediu.
+- **Várias tools de uma vez**: cada resultado vai numa mensagem separada, porque o cliente OpenAI do LangChainGo exige.
+- **Datas**: o prompt traz as datas dos próximos 7 dias já calculadas, para "sexta" virar a data certa.
 
 ### Adicionar uma tool
 
@@ -168,7 +199,7 @@ Exemplo: uma tool `delete_task`.
 ```go
 // 1. entrada + validação
 type deleteTaskInput struct {
-    TaskID int64 `json:"task_id"`
+    TaskID int64 `json:"task"`
 }
 
 func (in *deleteTaskInput) Rules() validation.Rules {
@@ -176,27 +207,57 @@ func (in *deleteTaskInput) Rules() validation.Rules {
 }
 
 // 2. função que chama uma action
-func toolDeleteTask(ctx context.Context, in deleteTaskInput) (any, error) {
+func deleteTask(ctx context.Context, in deleteTaskInput) (any, error) {
     task, err := model.Find[models.Task](ctx, in.TaskID)
     if err != nil {
         return nil, err // NotFound vira {"error":"not found"} para o modelo
     }
-    return map[string]bool{"deleted": true}, DeleteTask(ctx, &task)
+    return map[string]bool{"deleted": true}, actions.DeleteTask(ctx, &task)
 }
 
-// 3. registrar em AssistantTools()
-tool("delete_task", "Delete a task permanently. Confirm with the user before calling.",
-    toolSchema(map[string]any{
-        "task_id": toolProp("integer", "The task's ID."),
-    }, "task_id"), toolDeleteTask),
+// 3. registrar em Tools()
+ai.NewTool("delete_task", "Delete a task permanently. Confirm with the user before calling.",
+    ai.Schema(map[string]any{
+        "task": ai.Prop("string", "The task's title (or its ID)."),
+    }, "task"), deleteTask).
+    WithLookup("task", tasksTitled),
 ```
 
 Regras práticas:
+
+- Dê à tool uma view em `ToolResults.tsx` (veja acima).
 
 - A regra de negócio fica na **action**; a tool só adapta.
 - Descrições em inglês e objetivas; diga de qual tool vêm os IDs.
 - Devolva dados úteis (o objeto criado/alterado), não só `ok`.
 - Ações destrutivas: peça confirmação na descrição ou no system prompt.
+
+## Adicionar um agente novo
+
+Cada agente é um pacote em `ai/<nome>/`. Exemplo: um agente que resume o dia de um usuário.
+
+```
+ai/dailysummary/
+  dailysummary.go   func Summarize(ctx, user) (string, error): monta o histórico e chama ai.Run
+  prompt.go         o system prompt
+  tools.go          func Tools() []ai.Tool: tools que chamam actions (ex.: actions.ListTasks)
+```
+
+```go
+// ai/dailysummary/dailysummary.go
+func Summarize(ctx context.Context, user models.User) (string, error) {
+    history := []models.Message{{Role: models.RoleUser, Content: "Summarize my day."}}
+
+    reply, err := ai.Run(ctx, services.From(ctx).LLM, systemPrompt(ctx, user), history, Tools())
+    if err != nil {
+        return "", err
+    }
+
+    return reply.Text, nil
+}
+```
+
+Quem chama o agente é um ponto de entrada (handler, job, comando ou listener). Um agente sem tools, como `ai/welcome`, pode ser chamado de uma action. Um agente com tools não pode, porque as tools importam `actions` e isso criaria um ciclo de imports.
 
 ## Testes sem chamar a API
 
@@ -204,7 +265,7 @@ Nenhum teste chama a Anthropic. Como `Services.LLM` é a interface `llms.Model`,
 
 - **E-mail de boas-vindas**: `fake.NewFakeLLM([]string{"..."})`, um fake que vem no próprio LangChainGo (`llms/fake`).
 - **Agente**: `scriptedLLM` em `tests/feature/assistant_test.go`, que devolve respostas pré-definidas em ordem (`toolCall(...)`, depois `text(...)`) e guarda o que recebeu. Assim dá para testar o loop inteiro: o modelo "pede" `create_task`, a tarefa é criada de verdade no banco e a resposta final é gravada.
-- **Tools isoladas**: `actions.AssistantTools()` e chamar `Run(ctx, argsJSON)` direto.
+- **Tools isoladas**: `taskassistant.Tools()` e chamar `Run(ctx, argsJSON)` direto.
 
 ```bash
 go test ./tests/feature/ -run Assistant
@@ -212,7 +273,7 @@ go test ./tests/feature/ -run Assistant
 
 ## Limites e próximos passos possíveis
 
-- A resposta é **síncrona**: a requisição HTTP espera o agente terminar. Para respostas longas, dá para mover `actions.SendMessage` para um job e fazer streaming via Reverb.
+- A resposta é **síncrona**: a requisição HTTP espera o agente terminar. Para respostas longas, dá para mover `taskassistant.Send` para um job e fazer streaming via Reverb.
 - O histórico vai **inteiro** em cada mensagem. Conversas muito longas aumentam custo e latência; dá para resumir ou cortar mensagens antigas.
 - Só as **mensagens de texto** são salvas (mais os nomes das tools usadas); os resultados das tools não são reenviados nas próximas mensagens. O agente consulta de novo quando precisa.
 - Trocar de provedor ou modelo: `AI_PROVIDER` / `AI_MODEL` no `.env`; para um provedor novo, um `case` em `services/newLLM`.

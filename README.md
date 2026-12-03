@@ -1,4 +1,4 @@
-# lara-go-agents
+# Taskpilot
 
 Uma aplicação web full-stack em **Go** com um **agente de IA** que gerencia tarefas por conversa, rodando com **Llama local e de graça** via Ollama.
 
@@ -13,8 +13,9 @@ Feita com [Laravel for Go](https://laravel.com/go/docs) (backend), **React + Ine
 |---|---|
 | 🔐 **Login** | Autenticação por sessão, com proteção contra força bruta |
 | 👥 **Usuários** | CRUD completo; cada usuário novo recebe um e-mail de boas-vindas escrito pela IA |
-| ✅ **Projetos e tarefas** | Status, responsável, prazo e filtro de atrasadas; quem recebe uma tarefa é avisado por e-mail |
-| 🤖 **Assistente** | Chat com um agente que lê e altera projetos e tarefas usando *tools* |
+| 📁 **Projetos** | CRUD com contagem de tarefas; apagar um projeto apaga as tarefas dele |
+| ✅ **Tarefas** | Status, responsável, prazo e filtro de atrasadas; quem recebe uma tarefa é avisado por e-mail |
+| 🤖 **Assistente** | Chat com um agente que lê e altera projetos e tarefas usando *tools*; os resultados aparecem como tabelas e cartões |
 | 🔔 **Notificações** | Registro de tudo que foi enviado, com fila, retries e status |
 
 ### Como é organizado
@@ -22,14 +23,16 @@ Feita com [Laravel for Go](https://laravel.com/go/docs) (backend), **React + Ine
 O projeto segue o **Action Pattern** em camadas, com eventos e listeners:
 
 ```
-handlers / commands / jobs / listeners / tools do agente   ← só adaptam a entrada
+handlers / commands / jobs / listeners / ai/      ← só adaptam a entrada
                          │
                          ▼
-                     actions/                              ← todas as regras de negócio e escritas
+                     actions/                     ← todas as regras de negócio e escritas
                          │
                          ▼
-            models / mails / services                      ← domínio e infraestrutura
+            models / mails / services             ← domínio e infraestrutura
 ```
+
+Tudo de IA fica em `ai/`, cada um na sua pasta (`ai/taskassistant/`, `ai/welcome/`). As tools deles chamam as mesmas actions que as telas.
 
 Criar uma tarefa pela tela ou pelo agente passa pela mesma `actions.CreateTask`, e o e-mail sai por um listener do evento `model.Created[Task]`. Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -51,7 +54,30 @@ Criar uma tarefa pela tela ou pelo agente passa pela mesma `actions.CreateTask`,
 - [Docker](https://www.docker.com/) com Docker Compose
 - [Ollama](https://ollama.com/download)
 
+## Setup rápido
+
+Já tem tudo instalado? São estes comandos, explicados um a um logo abaixo:
+
+```bash
+git clone https://github.com/sahdoio/lara-go-agents.git taskpilot && cd taskpilot
+cp .env.example .env && go run . key:generate
+docker compose up -d
+npm install
+ollama pull llama3.1
+go run . migrate --seed
+npm run dev
+```
+
+Abra http://localhost:8001 e entre com `test@example.com` / `password`.
+
 ## Rodando passo a passo
+
+**0. Baixe o código**
+
+```bash
+git clone https://github.com/sahdoio/lara-go-agents.git taskpilot
+cd taskpilot
+```
 
 **1. Configure o ambiente**
 
@@ -60,7 +86,7 @@ cp .env.example .env
 go run . key:generate
 ```
 
-O `.env.example` já vem pronto para rodar local, com Ollama como provedor de IA.
+O `.env.example` já vem pronto para rodar local, com Ollama como provedor de IA. O `key:generate` preenche o `APP_KEY`, que protege a sessão e os cookies. O nome que aparece no app (`APP_NAME=Taskpilot`) também vem daqui.
 
 **2. Suba o banco, o Redis e o Mailpit**
 
@@ -112,6 +138,18 @@ Abra **Assistant** no menu e experimente:
 
 > Se o Ollama estiver desligado, o app continua funcionando: o chat avisa que não conseguiu falar com o modelo e o e-mail de boas-vindas usa um texto fixo.
 
+## Problemas comuns
+
+| Sintoma | Solução |
+|---|---|
+| `connection refused` na porta 5433 ao migrar | O Postgres ainda está subindo. Espere `docker compose ps` mostrar `healthy` e rode de novo |
+| `port is already allocated` no `docker compose up` | Outra coisa usa 5433, 6382, 1025 ou 8025. Mude `DB_PORT` / `REDIS_PORT` no `.env` ou pare o outro serviço |
+| Erro de `APP_KEY` ao iniciar | Faltou `go run . key:generate` depois de copiar o `.env` |
+| Tela em branco ou sem estilo | O Vite não está rodando. Use `npm run dev` (não só `go run .`), ou gere os arquivos com `npm run build` |
+| O chat responde que não falou com o modelo | O Ollama está desligado ou sem o modelo: `ollama list` deve mostrar `llama3.1` |
+| E-mails não chegam no Mailpit | O worker da fila não está rodando. O `npm run dev` já sobe ele; fora disso, `go run . queue:work` |
+| Banco bagunçado | `go run . migrate:fresh --seed` recria tudo (apaga os dados) |
+
 ## Portas
 
 | Serviço | Porta |
@@ -159,7 +197,7 @@ Mais em [docs/AI.md](docs/AI.md).
 | Documento | Conteúdo |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Camadas, Action Pattern, eventos e listeners, checklist de funcionalidade nova |
-| [docs/AI.md](docs/AI.md) | LangChainGo, o agente, as tools e como adicionar uma |
+| [docs/AI.md](docs/AI.md) | LangChainGo, os agentes, as tools e como adicionar um agente ou uma tool |
 | [docs/GUIDE.md](docs/GUIDE.md) | Tour completo: rotas, telas, notificações, banco |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Como colocar em produção |
 | [AGENTS.md](AGENTS.md) | Regras para agentes de código (Claude Code, etc.) |

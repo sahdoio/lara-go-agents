@@ -8,7 +8,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
-	"app/actions"
+	"app/ai/taskassistant"
 	"app/models"
 )
 
@@ -38,7 +38,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	conversation, err := actions.StartConversation(r, *models.CurrentUser(r), form.Content)
+	conversation, err := taskassistant.StartConversation(r, *models.CurrentUser(r), form.Content)
 	if err != nil {
 		return web.Fail(err)
 	}

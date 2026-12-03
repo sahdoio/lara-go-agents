@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
 
+import TaskStatusBadge, { statusLabels } from '../../components/TaskStatusBadge';
 import AppLayout from '../../layouts/AppLayout';
 import type { Project, Task, TaskStatus } from '../../types';
 
@@ -9,18 +10,6 @@ interface Props {
     filters: { project_id: number; status: TaskStatus | '' };
     today: string;
 }
-
-const statusLabels: Record<TaskStatus, string> = {
-    todo: 'To do',
-    in_progress: 'In progress',
-    done: 'Done',
-};
-
-const badges: Record<TaskStatus, string> = {
-    todo: 'bg-zinc-100 text-zinc-700 ring-zinc-200',
-    in_progress: 'bg-sky-50 text-sky-700 ring-sky-200',
-    done: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-};
 
 export default function Index({ tasks, projects, filters, today }: Props) {
     const query = (changes: Partial<Props['filters']>) => {
@@ -96,11 +85,7 @@ export default function Index({ tasks, projects, filters, today }: Props) {
                                     <td className="px-5 py-3">{task.project?.name}</td>
                                     <td className="px-5 py-3">{task.assignee?.name ?? '—'}</td>
                                     <td className="px-5 py-3">
-                                        <span
-                                            className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${badges[task.status]}`}
-                                        >
-                                            {statusLabels[task.status]}
-                                        </span>
+                                        <TaskStatusBadge status={task.status} />
                                     </td>
                                     <td
                                         className={`px-5 py-3 ${overdue ? 'font-medium text-red-600' : 'text-zinc-500'}`}

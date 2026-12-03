@@ -2,8 +2,6 @@ package actions
 
 import (
 	"context"
-	"errors"
-	"log/slog"
 	"unicode/utf8"
 
 	"go.laravel.com/date"
@@ -11,52 +9,41 @@ import (
 	"go.laravel.com/model"
 
 	"app/models"
-	"app/services"
 )
 
-const unreachableReply = "I couldn't reach the AI model right now. If you use Ollama, check that it's running (`ollama serve`) and try again."
-
-const notConfiguredReply = "The assistant isn't configured yet: set AI_PROVIDER in .env (ollama, groq or anthropic) and restart the app."
-
-func StartConversation(ctx context.Context, user models.User, content string) (models.Conversation, error) {
-	conversation := models.Conversation{UserID: user.ID, Title: titleFrom(content)}
+// CreateConversation opens a conversation titled after its first message...
+func CreateConversation(ctx context.Context, user models.User, firstMessage string) (models.Conversation, error) {
+	conversation := models.Conversation{UserID: user.ID, Title: titleFrom(firstMessage)}
 	if err := model.Create(ctx, &conversation); err != nil {
 		return models.Conversation{}, err
 	}
 
-	return conversation, SendMessage(ctx, user, conversation, content)
+	return conversation, nil
 }
 
-// Send stores the user's message, runs the agent on the whole conversation, and stores its reply...
-func SendMessage(ctx context.Context, user models.User, conversation models.Conversation, content string) error {
-	if err := model.Create(ctx, &models.Message{ConversationID: conversation.ID, Role: models.RoleUser, Content: content}); err != nil {
-		return err
-	}
-
-	history, err := model.Query[models.Message]().Where("conversation_id", "=", conversation.ID).OrderBy("id").Get(ctx)
-	if err != nil {
-		return err
-	}
-
-	reply, err := RunAssistant(ctx, services.From(ctx).LLM, user, history)
-	if errors.Is(err, ErrAssistantNotConfigured) {
-		reply = AssistantReply{Text: notConfiguredReply}
-	} else if err != nil {
-		// The model is unreachable (e.g. Ollama isn't running): answer instead of failing the request.
-		slog.WarnContext(ctx, "The assistant couldn't reach the LLM.", "conversation", conversation.ID, "error", err)
-		reply = AssistantReply{Text: unreachableReply}
+// AddMessage stores a message and moves the conversation to the top of the list.
+// results holds what the tools returned while the agent wrote it, if any...
+func AddMessage(ctx context.Context, conversation *models.Conversation, role models.MessageRole, content string, results []models.ToolResult) error {
+	tools := make([]string, len(results))
+	for i, result := range results {
+		tools[i] = result.Name
 	}
 
 	if err := model.Create(ctx, &models.Message{
 		ConversationID: conversation.ID,
-		Role:           models.RoleAssistant,
-		Content:        reply.Text,
-		Tools:          db.JSON[[]string]{V: reply.Tools},
+		Role:           role,
+		Content:        content,
+		Tools:          db.JSON[[]string]{V: tools},
+		ToolResults:    db.JSON[[]models.ToolResult]{V: results},
 	}); err != nil {
 		return err
 	}
 
-	return model.Update(ctx, &conversation, db.Values{"updated_at": date.Now(ctx)})
+	return model.Update(ctx, conversation, db.Values{"updated_at": date.Now(ctx)})
+}
+
+func ConversationMessages(ctx context.Context, conversationID int64) ([]models.Message, error) {
+	return model.Query[models.Message]().Where("conversation_id", "=", conversationID).OrderBy("id").Get(ctx)
 }
 
 func titleFrom(content string) string {

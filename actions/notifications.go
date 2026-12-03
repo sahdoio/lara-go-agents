@@ -8,6 +8,7 @@ import (
 	"go.laravel.com/mail"
 	"go.laravel.com/model"
 
+	"app/ai/welcome"
 	"app/mails"
 	"app/models"
 )
@@ -84,7 +85,7 @@ func MarkNotificationFailed(ctx context.Context, notificationID int64, cause err
 func notificationBody(ctx context.Context, notification models.Notification, user models.User) string {
 	switch notification.Type {
 	case models.NotificationWelcome:
-		return WriteWelcomeMessage(ctx, user)
+		return welcome.Write(ctx, user)
 	default:
 		return ""
 	}

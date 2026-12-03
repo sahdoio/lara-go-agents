@@ -1,6 +1,8 @@
 import { Link, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 
+import { GitHubIcon, githubUrl } from '../layouts/AppLayout';
+
 import laravel from '../../images/laravel.svg';
 import sky from '../../images/sky.webp';
 
@@ -18,7 +20,16 @@ export default function Welcome({ laravelVersion }: Props) {
             <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-white text-[#706f6c]">
                 <Terrain />
 
-                <header className="absolute top-6 right-6">
+                <header className="absolute top-6 right-6 flex items-center gap-2">
+                    <a
+                        href={githubUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center gap-2 rounded-md border border-zinc-300 bg-white/80 px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-white"
+                    >
+                        <GitHubIcon />
+                        GitHub
+                    </a>
                     <Link
                         href={user ? '/dashboard' : '/login'}
                         className="rounded-md border border-zinc-300 bg-white/80 px-4 py-2 text-sm font-medium text-zinc-800 hover:bg-white"

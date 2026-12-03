@@ -7,7 +7,8 @@ This is a full-stack Laravel for Go application with an Inertia + React + TypeSc
 - `bootstrap/app.go` — Application options (`bootstrap.Options()`), routes, middleware, database drivers, migrations, seeders, commands, schedule, listeners, jobs, and services.
 - `routes/` — Route definitions (`web.go`, `api.go`, `channels.go`).
 - `handlers/` — Request handler packages organized by resource.
-- `actions/` — Use cases: every business rule and every database write, grouped by domain file. Also holds the AI assistant (`assistant.go`, `assistant_tools.go`, `conversations.go`).
+- `actions/` — Use cases: every business rule and every database write, grouped by domain file, including the ones AI agents call.
+- `ai/` — Everything AI. `ai/` itself holds the shared loop (`ai.Run`) and `Tool` helpers; each agent or AI feature lives in its own subpackage (`ai/taskassistant/`, `ai/welcome/`) with its prompt and tools.
 - `docs/` — Project guides: `ARCHITECTURE.md` (layers and patterns), `GUIDE.md`, `AI.md`, `DEPLOY.md`.
 - `models/` — Database models (and `CurrentUser`).
 - `services/` — Application services built in `services.New` and accessed via `services.From(ctx)`.
@@ -41,11 +42,12 @@ This is a full-stack Laravel for Go application with an Inertia + React + TypeSc
 This project uses the Action pattern in layers, with events and listeners for side effects. Full reference: `docs/ARCHITECTURE.md`. These rules override the framework skill where it is looser (the skill only extracts actions when reused; here every write and business rule is an action).
 
 - Every business rule and every database write (`model.Create`, `model.Update`, `model.Delete`, …) lives in `actions/`. Seeders, factories, and tests are the only exceptions.
-- Entry points are thin adapters that take input, call an action, and return output: handlers (validate, authorize, call action, respond), commands, jobs (`Handle`/`Failed` call an action), listeners, and the assistant's tools in `actions/assistant_tools.go`.
+- Entry points are thin adapters that take input, call an action, and return output: handlers (validate, authorize, call action, respond), commands, jobs (`Handle`/`Failed` call an action), listeners, and AI agents with their tools in `ai/<agent>/`.
 - Handlers may run a plain read query only to display data; a read with business meaning (filters like "overdue", permissions) becomes an action, e.g. `actions.ListTasks`.
-- Actions take `context.Context` first, never `*web.Request`, and return data and `error`, never HTTP responses. Prefix names that could collide in the flat package with their domain (`RunAssistant`, `AssistantTools`).
+- Actions take `context.Context` first, never `*web.Request`, and return data and `error`, never HTTP responses. Prefix names that could collide in the flat package with their domain.
 - Side effects belonging to another concern (emails, notifications, external APIs, AI) don't go inside the action that causes them: react with a listener on the model event (`model.Created[T]`, `model.Updated[T]` with `e.Changed(...)`, `model.Deleted[T]`) or an event in `events/`, registered in `listeners.All`. Slow or external work goes through a job (`laravel.ListenQueued`).
 - Listeners are one or a few lines: filter the event, then call an action or return a job.
+- AI agents live in `ai/<agent>/` (one package per agent: prompt, tools, entry function) and never write to the database directly: their tools call actions. Shared AI code (loop, `Tool`, schema helpers) stays in `ai/`. Tool results are stored with the reply (`messages.tool_results`) and rendered by the chat, so every new tool gets a view in `resources/js/components/assistant/ToolResults.tsx` (otherwise a generic field list is shown). `actions` must not import an agent that uses tools, since its tools import `actions`.
 - Model hooks (`Creating`, `Updating`, `Deleting`) are only for the record's own consistency inside the transaction, never for side effects.
 
 ## Skills

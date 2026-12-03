@@ -11,15 +11,6 @@ import (
 	"app/models"
 )
 
-func CreateProject(ctx context.Context, name string, description *string) (models.Project, error) {
-	project := models.Project{Name: name, Description: description}
-	if err := model.Create(ctx, &project); err != nil {
-		return models.Project{}, err
-	}
-
-	return project, nil
-}
-
 type NewTask struct {
 	ProjectID   int64
 	Title       string
@@ -76,6 +67,52 @@ func ListTasks(ctx context.Context, filters TaskFilters) ([]models.Task, error) 
 	}
 
 	return query.OrderBy("due_on").OrderBy("id").Limit(50).Get(ctx)
+}
+
+func ListOpenTasksFor(ctx context.Context, assigneeID int64) ([]models.Task, error) {
+	return model.Query[models.Task]().
+		With("project").
+		Where("assignee_id", "=", assigneeID).
+		Where("status", "!=", models.TaskDone).
+		OrderBy("due_on").
+		OrderBy("id").
+		Limit(8).
+		Get(ctx)
+}
+
+type TaskSummary struct {
+	Todo       int `json:"todo"`
+	InProgress int `json:"in_progress"`
+	Done       int `json:"done"`
+	Overdue    int `json:"overdue"`
+}
+
+func SummarizeTasks(ctx context.Context) (TaskSummary, error) {
+	var summary TaskSummary
+	counts := map[models.TaskStatus]*int{
+		models.TaskTodo:       &summary.Todo,
+		models.TaskInProgress: &summary.InProgress,
+		models.TaskDone:       &summary.Done,
+	}
+
+	for status, count := range counts {
+		n, err := model.Query[models.Task]().Where("status", "=", status).Count(ctx)
+		if err != nil {
+			return TaskSummary{}, err
+		}
+		*count = n
+	}
+
+	overdue, err := model.Query[models.Task]().
+		Where("status", "!=", models.TaskDone).
+		Where("due_on", "<", date.Today(ctx)).
+		Count(ctx)
+	if err != nil {
+		return TaskSummary{}, err
+	}
+	summary.Overdue = overdue
+
+	return summary, nil
 }
 
 // NotifyTaskAssignee records a task_assigned notification; delivery follows the usual notification flow...

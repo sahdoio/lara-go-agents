@@ -12,6 +12,7 @@ import (
 	"app/handlers/conversations"
 	"app/handlers/dashboard"
 	"app/handlers/notifications"
+	"app/handlers/projects"
 	"app/handlers/sessions"
 	"app/handlers/tasks"
 	"app/handlers/users"
@@ -41,6 +42,15 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Resource("notifications", routing.Resource{
 			Index: notifications.Index,
+		})
+
+		route.Resource("projects", routing.Resource{
+			Index:   projects.Index,
+			Create:  projects.Create,
+			Store:   projects.Store,
+			Edit:    projects.Edit,
+			Update:  projects.Update,
+			Destroy: projects.Destroy,
 		})
 
 		route.Resource("tasks", routing.Resource{
