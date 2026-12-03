@@ -1,8 +1,9 @@
-package assistant
+package actions
 
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"unicode/utf8"
 
 	"go.laravel.com/date"
@@ -13,7 +14,9 @@ import (
 	"app/services"
 )
 
-const notConfiguredReply = "The assistant isn't configured yet: set ANTHROPIC_API_KEY in .env and restart the app."
+const unreachableReply = "I couldn't reach the AI model right now. If you use Ollama, check that it's running (`ollama serve`) and try again."
+
+const notConfiguredReply = "The assistant isn't configured yet: set AI_PROVIDER in .env (ollama, groq or anthropic) and restart the app."
 
 func StartConversation(ctx context.Context, user models.User, content string) (models.Conversation, error) {
 	conversation := models.Conversation{UserID: user.ID, Title: titleFrom(content)}
@@ -21,11 +24,11 @@ func StartConversation(ctx context.Context, user models.User, content string) (m
 		return models.Conversation{}, err
 	}
 
-	return conversation, Send(ctx, user, conversation, content)
+	return conversation, SendMessage(ctx, user, conversation, content)
 }
 
 // Send stores the user's message, runs the agent on the whole conversation, and stores its reply...
-func Send(ctx context.Context, user models.User, conversation models.Conversation, content string) error {
+func SendMessage(ctx context.Context, user models.User, conversation models.Conversation, content string) error {
 	if err := model.Create(ctx, &models.Message{ConversationID: conversation.ID, Role: models.RoleUser, Content: content}); err != nil {
 		return err
 	}
@@ -35,11 +38,13 @@ func Send(ctx context.Context, user models.User, conversation models.Conversatio
 		return err
 	}
 
-	reply, err := Run(ctx, services.From(ctx).LLM, user, history)
-	if errors.Is(err, ErrNotConfigured) {
-		reply = Reply{Text: notConfiguredReply}
+	reply, err := RunAssistant(ctx, services.From(ctx).LLM, user, history)
+	if errors.Is(err, ErrAssistantNotConfigured) {
+		reply = AssistantReply{Text: notConfiguredReply}
 	} else if err != nil {
-		return err
+		// The model is unreachable (e.g. Ollama isn't running): answer instead of failing the request.
+		slog.WarnContext(ctx, "The assistant couldn't reach the LLM.", "conversation", conversation.ID, "error", err)
+		reply = AssistantReply{Text: unreachableReply}
 	}
 
 	if err := model.Create(ctx, &models.Message{

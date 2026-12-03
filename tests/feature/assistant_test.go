@@ -14,7 +14,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
-	"app/assistant"
+	"app/actions"
 	"app/database/factories"
 	"app/models"
 	"app/services"
@@ -140,7 +140,7 @@ func TestTheAssistantExplainsWhenItIsNotConfigured(t *testing.T) {
 			props.Count("conversation.messages", 2)
 		}).
 		AssertProp("conversation.messages.1.content",
-			"The assistant isn't configured yet: set ANTHROPIC_API_KEY in .env and restart the app.")
+			"The assistant isn't configured yet: set AI_PROVIDER in .env (ollama, groq or anthropic) and restart the app.")
 }
 
 func TestEmptyMessagesAreRejected(t *testing.T) {
@@ -182,7 +182,7 @@ func TestTheListUsersToolSearchesByNameOrEmail(t *testing.T) {
 func runAssistantTool(t *testing.T, ctx context.Context, name, arguments string) (any, error) {
 	t.Helper()
 
-	for _, tool := range assistant.Tools() {
+	for _, tool := range actions.AssistantTools() {
 		if tool.Definition.Function.Name == name {
 			return tool.Run(ctx, arguments)
 		}

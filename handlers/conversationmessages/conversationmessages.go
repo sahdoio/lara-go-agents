@@ -5,7 +5,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
-	"app/assistant"
+	"app/actions"
 	"app/handlers/conversations"
 	"app/models"
 )
@@ -25,7 +25,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := assistant.Send(r, *models.CurrentUser(r), conversation, form.Content); err != nil {
+	if err := actions.SendMessage(r, *models.CurrentUser(r), conversation, form.Content); err != nil {
 		return web.Fail(err)
 	}
 

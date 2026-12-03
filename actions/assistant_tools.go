@@ -1,4 +1,4 @@
-package assistant
+package actions
 
 import (
 	"context"
@@ -13,61 +13,60 @@ import (
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 
-	"app/actions"
 	"app/models"
 )
 
 // Tool pairs the schema the model sees with the Go function that runs it.
 // Every run validates the model's arguments and then calls an action...
-type Tool struct {
+type AssistantTool struct {
 	Definition llms.Tool
 	Run        func(ctx context.Context, arguments string) (any, error)
 }
 
-var statuses = []models.TaskStatus{models.TaskTodo, models.TaskInProgress, models.TaskDone}
+var taskStatuses = []models.TaskStatus{models.TaskTodo, models.TaskInProgress, models.TaskDone}
 
-func Tools() []Tool {
-	return []Tool{
+func AssistantTools() []AssistantTool {
+	return []AssistantTool{
 		tool("list_projects", "List every project with its ID. Call this to find a project's ID before creating or filtering tasks.",
-			schema(nil), listProjects),
+			toolSchema(nil), toolListProjects),
 		tool("create_project", "Create a project. Names are unique.",
-			schema(map[string]any{
-				"name":        prop("string", "The project's name."),
-				"description": prop("string", "Optional short description."),
-			}, "name"), createProject),
+			toolSchema(map[string]any{
+				"name":        toolProp("string", "The project's name."),
+				"description": toolProp("string", "Optional short description."),
+			}, "name"), toolCreateProject),
 		tool("list_users", "List the team members (ID, name, email) who can be assigned tasks. Optionally search by name or email.",
-			schema(map[string]any{
-				"search": prop("string", "Optional part of a name or email, case-insensitive."),
-			}), listUsers),
+			toolSchema(map[string]any{
+				"search": toolProp("string", "Optional part of a name or email, case-insensitive."),
+			}), toolListUsers),
 		tool("list_tasks", "List up to 50 tasks with their project, assignee, status and due date. All filters are optional and combine with AND.",
-			schema(map[string]any{
-				"project_id":  prop("integer", "Only tasks in this project."),
-				"assignee_id": prop("integer", "Only tasks assigned to this user."),
-				"status":      enum("Only tasks with this status."),
-				"overdue":     prop("boolean", "Only tasks that aren't done and whose due date has passed."),
-			}), listTasks),
+			toolSchema(map[string]any{
+				"project_id":  toolProp("integer", "Only tasks in this project."),
+				"assignee_id": toolProp("integer", "Only tasks assigned to this user."),
+				"status":      toolStatusEnum("Only tasks with this status."),
+				"overdue":     toolProp("boolean", "Only tasks that aren't done and whose due date has passed."),
+			}), toolListTasks),
 		tool("create_task", "Create a task in a project, optionally assigned and with a due date. The assignee gets an email.",
-			schema(map[string]any{
-				"project_id":  prop("integer", "The project's ID, from list_projects."),
-				"title":       prop("string", "A short title."),
-				"description": prop("string", "Optional details."),
-				"due_on":      prop("string", "Optional due date, as YYYY-MM-DD."),
-				"assignee_id": prop("integer", "Optional user ID, from list_users."),
-			}, "project_id", "title"), createTask),
+			toolSchema(map[string]any{
+				"project_id":  toolProp("integer", "The project's ID, from list_projects."),
+				"title":       toolProp("string", "A short title."),
+				"description": toolProp("string", "Optional details."),
+				"due_on":      toolProp("string", "Optional due date, as YYYY-MM-DD."),
+				"assignee_id": toolProp("integer", "Optional user ID, from list_users."),
+			}, "project_id", "title"), toolCreateTask),
 		tool("update_task_status", "Change a task's status.",
-			schema(map[string]any{
-				"task_id": prop("integer", "The task's ID."),
-				"status":  enum("The new status."),
-			}, "task_id", "status"), updateTaskStatus),
+			toolSchema(map[string]any{
+				"task_id": toolProp("integer", "The task's ID."),
+				"status":  toolStatusEnum("The new status."),
+			}, "task_id", "status"), toolUpdateTaskStatus),
 		tool("assign_task", "Assign a task to a user, replacing any current assignee. The assignee gets an email.",
-			schema(map[string]any{
-				"task_id":     prop("integer", "The task's ID."),
-				"assignee_id": prop("integer", "The user's ID, from list_users."),
-			}, "task_id", "assignee_id"), assignTask),
+			toolSchema(map[string]any{
+				"task_id":     toolProp("integer", "The task's ID."),
+				"assignee_id": toolProp("integer", "The user's ID, from list_users."),
+			}, "task_id", "assignee_id"), toolAssignTask),
 	}
 }
 
-func listProjects(ctx context.Context, _ struct{}) (any, error) {
+func toolListProjects(ctx context.Context, _ struct{}) (any, error) {
 	return model.Query[models.Project]().OrderBy("name").Get(ctx)
 }
 
@@ -82,15 +81,15 @@ func (in *createProjectInput) Rules() validation.Rules {
 	)
 }
 
-func createProject(ctx context.Context, in createProjectInput) (any, error) {
-	return actions.CreateProject(ctx, in.Name, in.Description)
+func toolCreateProject(ctx context.Context, in createProjectInput) (any, error) {
+	return CreateProject(ctx, in.Name, in.Description)
 }
 
 type listUsersInput struct {
 	Search string `json:"search"`
 }
 
-func listUsers(ctx context.Context, in listUsersInput) (any, error) {
+func toolListUsers(ctx context.Context, in listUsersInput) (any, error) {
 	query := model.Query[models.User]().OrderBy("name")
 	if in.Search != "" {
 		pattern := "%" + in.Search + "%"
@@ -110,11 +109,11 @@ type listTasksInput struct {
 }
 
 func (in *listTasksInput) Rules() validation.Rules {
-	return validation.For(in, rule.Field(&in.Status, rule.In(statuses...)))
+	return validation.For(in, rule.Field(&in.Status, rule.In(taskStatuses...)))
 }
 
-func listTasks(ctx context.Context, in listTasksInput) (any, error) {
-	return actions.ListTasks(ctx, actions.TaskFilters(in))
+func toolListTasks(ctx context.Context, in listTasksInput) (any, error) {
+	return ListTasks(ctx, TaskFilters(in))
 }
 
 type createTaskInput struct {
@@ -133,8 +132,8 @@ func (in *createTaskInput) Rules() validation.Rules {
 	)
 }
 
-func createTask(ctx context.Context, in createTaskInput) (any, error) {
-	return actions.CreateTask(ctx, actions.NewTask(in))
+func toolCreateTask(ctx context.Context, in createTaskInput) (any, error) {
+	return CreateTask(ctx, NewTask(in))
 }
 
 type updateTaskStatusInput struct {
@@ -145,17 +144,17 @@ type updateTaskStatusInput struct {
 func (in *updateTaskStatusInput) Rules() validation.Rules {
 	return validation.For(in,
 		rule.Field(&in.TaskID, rule.Required),
-		rule.Field(&in.Status, rule.Required, rule.In(statuses...)),
+		rule.Field(&in.Status, rule.Required, rule.In(taskStatuses...)),
 	)
 }
 
-func updateTaskStatus(ctx context.Context, in updateTaskStatusInput) (any, error) {
+func toolUpdateTaskStatus(ctx context.Context, in updateTaskStatusInput) (any, error) {
 	task, err := model.Find[models.Task](ctx, in.TaskID)
 	if err != nil {
 		return nil, err
 	}
 
-	return task, actions.UpdateTaskStatus(ctx, &task, in.Status)
+	return task, UpdateTaskStatus(ctx, &task, in.Status)
 }
 
 type assignTaskInput struct {
@@ -170,18 +169,18 @@ func (in *assignTaskInput) Rules() validation.Rules {
 	)
 }
 
-func assignTask(ctx context.Context, in assignTaskInput) (any, error) {
+func toolAssignTask(ctx context.Context, in assignTaskInput) (any, error) {
 	task, err := model.Find[models.Task](ctx, in.TaskID)
 	if err != nil {
 		return nil, err
 	}
 
-	return task, actions.AssignTask(ctx, &task, in.AssigneeID)
+	return task, AssignTask(ctx, &task, in.AssigneeID)
 }
 
 // tool decodes and validates the model's JSON arguments into In before calling run...
-func tool[In any](name, description string, parameters map[string]any, run func(context.Context, In) (any, error)) Tool {
-	return Tool{
+func tool[In any](name, description string, parameters map[string]any, run func(context.Context, In) (any, error)) AssistantTool {
+	return AssistantTool{
 		Definition: llms.Tool{
 			Type:     "function",
 			Function: &llms.FunctionDefinition{Name: name, Description: description, Parameters: parameters},
@@ -205,7 +204,7 @@ func tool[In any](name, description string, parameters map[string]any, run func(
 	}
 }
 
-func schema(properties map[string]any, required ...string) map[string]any {
+func toolSchema(properties map[string]any, required ...string) map[string]any {
 	if properties == nil {
 		properties = map[string]any{}
 	}
@@ -216,12 +215,12 @@ func schema(properties map[string]any, required ...string) map[string]any {
 	return map[string]any{"type": "object", "properties": properties, "required": required}
 }
 
-func prop(kind, description string) map[string]any {
+func toolProp(kind, description string) map[string]any {
 	return map[string]any{"type": kind, "description": description}
 }
 
-func enum(description string) map[string]any {
-	return map[string]any{"type": "string", "enum": statuses, "description": description}
+func toolStatusEnum(description string) map[string]any {
+	return map[string]any{"type": "string", "enum": taskStatuses, "description": description}
 }
 
 func isNotFound(err error) bool {

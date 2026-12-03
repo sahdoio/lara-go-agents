@@ -8,7 +8,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
-	"app/assistant"
+	"app/actions"
 	"app/models"
 )
 
@@ -38,7 +38,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	conversation, err := assistant.StartConversation(r, *models.CurrentUser(r), form.Content)
+	conversation, err := actions.StartConversation(r, *models.CurrentUser(r), form.Content)
 	if err != nil {
 		return web.Fail(err)
 	}

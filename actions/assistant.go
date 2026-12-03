@@ -1,4 +1,4 @@
-package assistant
+package actions
 
 import (
 	"context"
@@ -14,24 +14,24 @@ import (
 	"app/models"
 )
 
-const maxSteps = 10
+const maxAssistantSteps = 10
 
-var ErrNotConfigured = errors.New("assistant: no LLM configured")
+var ErrAssistantNotConfigured = errors.New("actions: no LLM configured for the assistant")
 
-type Reply struct {
+type AssistantReply struct {
 	Text  string
 	Tools []string
 }
 
 // Run sends the conversation to the model and executes the tools it asks for,
 // feeding the results back until it answers in plain text...
-func Run(ctx context.Context, llm llms.Model, user models.User, history []models.Message) (Reply, error) {
+func RunAssistant(ctx context.Context, llm llms.Model, user models.User, history []models.Message) (AssistantReply, error) {
 	if llm == nil {
-		return Reply{}, ErrNotConfigured
+		return AssistantReply{}, ErrAssistantNotConfigured
 	}
 
-	tools := Tools()
-	byName := make(map[string]Tool, len(tools))
+	tools := AssistantTools()
+	byName := make(map[string]AssistantTool, len(tools))
 	definitions := make([]llms.Tool, len(tools))
 	for i, t := range tools {
 		byName[t.Definition.Function.Name] = t
@@ -39,14 +39,14 @@ func Run(ctx context.Context, llm llms.Model, user models.User, history []models
 	}
 
 	messages := append([]llms.MessageContent{
-		llms.TextParts(llms.ChatMessageTypeSystem, systemPrompt(ctx, user)),
-	}, toMessages(history)...)
+		llms.TextParts(llms.ChatMessageTypeSystem, assistantSystemPrompt(ctx, user)),
+	}, toLLMMessages(history)...)
 
-	var reply Reply
-	for range maxSteps {
+	var reply AssistantReply
+	for range maxAssistantSteps {
 		response, err := llm.GenerateContent(ctx, messages, llms.WithTools(definitions), llms.WithMaxTokens(16000))
 		if err != nil {
-			return Reply{}, fmt.Errorf("assistant: %w", err)
+			return AssistantReply{}, fmt.Errorf("assistant: %w", err)
 		}
 
 		var parts []llms.ContentPart
@@ -87,26 +87,26 @@ func Run(ctx context.Context, llm llms.Model, user models.User, history []models
 }
 
 // runTool always returns JSON for the model: the result, or an error it can recover from...
-func runTool(ctx context.Context, tools map[string]Tool, call llms.ToolCall) string {
+func runTool(ctx context.Context, tools map[string]AssistantTool, call llms.ToolCall) string {
 	tool, ok := tools[call.FunctionCall.Name]
 	if !ok {
-		return encode(map[string]string{"error": "unknown tool " + call.FunctionCall.Name})
+		return encodeToolResult(map[string]string{"error": "unknown tool " + call.FunctionCall.Name})
 	}
 
 	result, err := tool.Run(ctx, call.FunctionCall.Arguments)
 	if err != nil {
 		if isNotFound(err) {
-			return encode(map[string]string{"error": "not found"})
+			return encodeToolResult(map[string]string{"error": "not found"})
 		}
 
 		slog.WarnContext(ctx, "Assistant tool failed.", "tool", call.FunctionCall.Name, "error", err)
-		return encode(map[string]string{"error": err.Error()})
+		return encodeToolResult(map[string]string{"error": err.Error()})
 	}
 
-	return encode(result)
+	return encodeToolResult(result)
 }
 
-func encode(value any) string {
+func encodeToolResult(value any) string {
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return `{"error": "couldn't encode the result"}`
@@ -115,7 +115,7 @@ func encode(value any) string {
 	return string(encoded)
 }
 
-func toMessages(history []models.Message) []llms.MessageContent {
+func toLLMMessages(history []models.Message) []llms.MessageContent {
 	messages := make([]llms.MessageContent, 0, len(history))
 	for _, message := range history {
 		role := llms.ChatMessageTypeHuman
@@ -128,7 +128,7 @@ func toMessages(history []models.Message) []llms.MessageContent {
 	return messages
 }
 
-func systemPrompt(ctx context.Context, user models.User) string {
+func assistantSystemPrompt(ctx context.Context, user models.User) string {
 	today := date.Today(ctx)
 
 	return fmt.Sprintf(`You are the task assistant inside a small team app. You help %s (user ID %d, %s) manage projects and tasks.
