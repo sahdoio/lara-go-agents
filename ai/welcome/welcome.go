@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/langchaingo/llms"
 
+	"app/ai"
 	"app/models"
 	"app/services"
 )
@@ -23,7 +24,10 @@ func Write(ctx context.Context, user models.User) string {
 		return fallbackMessage
 	}
 
-	message, err := llms.GenerateFromSinglePrompt(ctx, llm, prompt(user),
+	ctx, span := ai.StartAgent(ctx, "welcome")
+	defer span.End()
+
+	message, err := ai.Complete(ctx, llm, prompt(user),
 		llms.WithMaxTokens(4000),
 		llms.WithThinkingEffort(llms.ThinkingEffortLow),
 	)

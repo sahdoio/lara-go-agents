@@ -44,7 +44,7 @@ func Run(ctx context.Context, llm llms.Model, systemPrompt string, history []mod
 
 	var reply Reply
 	for range maxSteps {
-		response, err := llm.GenerateContent(ctx, messages, llms.WithTools(definitions), llms.WithMaxTokens(16000))
+		response, err := Generate(ctx, llm, messages, llms.WithTools(definitions), llms.WithMaxTokens(16000))
 		if err != nil {
 			return Reply{}, fmt.Errorf("ai: %w", err)
 		}
@@ -90,22 +90,35 @@ func Run(ctx context.Context, llm llms.Model, systemPrompt string, history []mod
 
 // runTool always returns JSON for the model: the result, or an error it can recover from...
 func runTool(ctx context.Context, tools map[string]Tool, call llms.ToolCall) string {
-	tool, ok := tools[call.FunctionCall.Name]
-	if !ok {
-		return encode(map[string]string{"error": "unknown tool " + call.FunctionCall.Name})
-	}
-
-	result, err := tool.Run(ctx, call.FunctionCall.Arguments)
-	if err != nil {
-		if isNotFound(err) {
-			return encode(map[string]string{"error": "not found"})
+	return traceTool(ctx, call.FunctionCall.Name, call.FunctionCall.Arguments, func(ctx context.Context) (string, bool) {
+		tool, ok := tools[call.FunctionCall.Name]
+		if !ok {
+			return encode(map[string]string{"error": "unknown tool " + call.FunctionCall.Name}), false
 		}
 
-		slog.WarnContext(ctx, "Agent tool failed.", "tool", call.FunctionCall.Name, "error", err)
-		return encode(map[string]string{"error": err.Error()})
-	}
+		result, err := tool.Run(ctx, call.FunctionCall.Arguments)
+		if err != nil {
+			if isNotFound(err) {
+				return encode(map[string]string{"error": "not found"}), false
+			}
 
-	return encode(result)
+			slog.WarnContext(ctx, "AI tool failed.", "agent", agentOf(ctx), "tool", call.FunctionCall.Name, "error", err)
+			return encode(map[string]string{"error": err.Error()}), false
+		}
+
+		return encode(result), !isFailure(result)
+	})
+}
+
+// isFailure reports results that tell the model its arguments were wrong...
+func isFailure(result any) bool {
+	failure, ok := result.(map[string]any)
+	if !ok {
+		return false
+	}
+	_, invalid := failure["validation_errors"]
+
+	return invalid
 }
 
 func encode(value any) string {

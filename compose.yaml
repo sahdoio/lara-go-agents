@@ -42,6 +42,15 @@ services:
             - '127.0.0.1:${MAIL_PORT:-1025}:1025'
             - '127.0.0.1:${MAILPIT_DASHBOARD_PORT:-8025}:8025'
 
+    # Traces (OpenTelemetry): requests, jobs, SQL, LLM calls, and agent tools. UI at http://localhost:16686
+    lara-go-jaeger:
+        container_name: lara-go-jaeger
+        image: jaegertracing/jaeger:latest
+        restart: unless-stopped
+        ports:
+            - '127.0.0.1:${JAEGER_UI_PORT:-16686}:16686'
+            - '127.0.0.1:${JAEGER_OTLP_PORT:-4318}:4318'
+
 volumes:
     postgres-data:
     redis-data:

@@ -37,6 +37,9 @@ func Send(ctx context.Context, user models.User, conversation *models.Conversati
 		return err
 	}
 
+	ctx, span := ai.StartAgent(ctx, "taskassistant")
+	defer span.End()
+
 	reply, err := ai.Run(ctx, services.From(ctx).LLM, systemPrompt(ctx, user), history, Tools(user))
 	if errors.Is(err, ai.ErrNotConfigured) {
 		reply = ai.Reply{Text: notConfiguredReply}
