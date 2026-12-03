@@ -180,7 +180,7 @@ jobs.SendNotification.Handle ──► actions.DeliverNotification
 
 Why two steps? The record is written in the request, so it exists even if email is down. Sending happens on the queue, so the form doesn't wait for the mail server and failed sends are retried.
 
-**The welcome text is written by AI** with [LangChainGo](https://github.com/tmc/langchaingo) and Claude. `services.New` builds `services.From(ctx).LLM` from `ANTHROPIC_API_KEY` and `AI_MODEL` (default `claude-opus-5-5`). `actions.WriteWelcomeMessage` asks for two or three sentences at low effort. The text is stored in `notifications.body` before sending, so retries resend the same text and the Notifications screen shows it. Without a key, or if the AI call fails, a fixed text is used and a warning is logged: the email always goes out. Tests swap the LLM for `fake.NewFakeLLM`.
+**The welcome text is written by AI** with [LangChainGo](https://github.com/tmc/langchaingo), by default with **Llama running locally on Ollama** (free). `services.New` builds `services.From(ctx).LLM` from `AI_PROVIDER` (`ollama`, `groq`, `anthropic` or `none`) and `AI_MODEL`; see [AI.md](AI.md). `actions.WriteWelcomeMessage` asks for two or three sentences at low effort. The text is stored in `notifications.body` before sending, so retries resend the same text and the Notifications screen shows it. Without a provider, or if the AI call fails, a fixed text is used and a warning is logged: the email always goes out. Tests swap the LLM for `fake.NewFakeLLM`.
 
 **Where the email goes**, chosen in `.env`:
 
@@ -196,7 +196,7 @@ The email is sent by the queue worker, so keep `npm run dev` running (it starts 
 
 ## Tasks and the assistant (an AI agent with tools)
 
-A small task tracker (projects and tasks) that you manage by talking to an agent in the **Assistant** screen. The agent is Claude, called through LangChainGo, with tools that run this app's own use cases.
+A small task tracker (projects and tasks) that you manage by talking to an agent in the **Assistant** screen. The agent is an LLM (Llama on Ollama by default), called through LangChainGo, with tools that run this app's own use cases.
 
 ### Domain
 
@@ -205,13 +205,13 @@ A small task tracker (projects and tasks) that you manage by talking to an agent
 - Use cases in `actions/tasks.go`: `CreateProject`, `CreateTask`, `UpdateTaskStatus`, `AssignTask`, `ListTasks`, `NotifyTaskAssignee`.
 - **Assigning a task emails the assignee**, through the same notification chain as the welcome email: `listeners/tasks.go` reacts to `model.Created[Task]` (if it has an assignee) and `model.Updated[Task]` (only when `assignee_id` changed) → `actions.NotifyTaskAssignee` → `RecordNotification` (type `task_assigned`) → queue → `mails.TaskAssigned`.
 
-### The agent (`assistant/`)
+### The agent (`actions/`)
 
 | File | What it holds |
 |---|---|
-| `assistant/tools.go` | The tools: name, description, JSON schema, and a function that calls an action. Arguments are validated with `validation.For` rules; invalid input goes back to the model as `{"validation_errors": …}` so it can fix itself |
-| `assistant/agent.go` | `Run`: the loop. Sends the system prompt + conversation + tool definitions; while Claude asks for tools, runs them and sends back the results; stops at plain text (max 10 rounds) |
-| `assistant/chat.go` | The use case behind the chat: `StartConversation` / `Send` store the user message, run the agent on the whole history, store the reply and the tools it used |
+| `actions/assistant_tools.go` | The tools: name, description, JSON schema, and a function that calls an action. Arguments are validated with `validation.For` rules; invalid input goes back to the model as `{"validation_errors": …}` so it can fix itself |
+| `actions/assistant.go` | `RunAssistant`: the loop. Sends the system prompt + conversation + tool definitions; while the model asks for tools, runs them and sends back the results; stops at plain text (max 10 rounds) |
+| `actions/conversations.go` | The use case behind the chat: `StartConversation` / `SendMessage` store the user message, run the agent on the whole history, store the reply and the tools it used |
 
 Tools:
 
@@ -224,13 +224,13 @@ Tools:
 | `update_task_status` | Move a task to todo / in_progress / done |
 | `assign_task` | Assign or reassign (emails the assignee) |
 
-The system prompt tells Claude today's date (so "Friday" becomes a date), who the user is (so "me" works), to look IDs up instead of guessing, and to answer in the user's language.
+The system prompt tells the model today's date (so "Friday" becomes a date), who the user is (so "me" works), to look IDs up instead of guessing, and to answer in the user's language.
 
-**Turning it on:** set `ANTHROPIC_API_KEY` in `.env` (optional `AI_MODEL`, default `claude-opus-5-5`). The dev server reloads on `.env` changes. Without a key the chat still works and answers that the assistant isn't configured.
+**Turning it on:** install [Ollama](https://ollama.com), run `ollama pull llama3.1`, and keep `AI_PROVIDER=ollama` in `.env` (free, no key). Other options (Groq, Claude) are in [AI.md](AI.md). The dev server reloads on `.env` changes. With `AI_PROVIDER=none` the chat still works and answers that the assistant isn't configured; if Ollama isn't running, it answers that it couldn't reach the model.
 
 Example messages: "Quais tarefas estão atrasadas?", "Crie a tarefa Revisar deploy no Infra para a Grace, para sexta", "Marque a tarefa do footer como concluída".
 
-**Adding a tool:** write an input struct (with `Rules()` if it needs validation) and a function `func(ctx, in) (any, error)` that calls an action, then add a `tool(...)` entry in `Tools()`. Tests call tools directly (`assistant.Tools()`) and drive the agent with a scripted `llms.Model` (see `tests/feature/assistant_test.go`), so they never call the real API.
+**Adding a tool:** write an input struct (with `Rules()` if it needs validation) and a function `func(ctx, in) (any, error)` that calls an action, then add a `tool(...)` entry in `AssistantTools()`. Tests call tools directly (`actions.AssistantTools()`) and drive the agent with a scripted `llms.Model` (see `tests/feature/assistant_test.go`), so they never call the real API.
 
 ## Database
 
@@ -294,6 +294,6 @@ Full walkthrough: **[DEPLOY.md](DEPLOY.md)**. Key facts:
 | A JSON endpoint | Route in `routes/api.go` (served under `/api/...`) |
 | A table | Migration in `database/migrations/` (registered in `migrations.go`), model in `models/`, factory in `database/factories/` |
 | A CLI command | `commands/` |
-| A new ability for the assistant | A tool in `assistant/tools.go` that calls an action |
+| A new ability for the assistant | A tool in `actions/assistant_tools.go` that calls an action |
 
 Framework docs for the installed version: `.agents/skills/writing-laravel-go-apps/scripts/docs-path.sh` prints the folder; online at https://laravel.com/go/docs.

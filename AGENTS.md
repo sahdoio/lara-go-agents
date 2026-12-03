@@ -7,6 +7,8 @@ This is a full-stack Laravel for Go application with an Inertia + React + TypeSc
 - `bootstrap/app.go` — Application options (`bootstrap.Options()`), routes, middleware, database drivers, migrations, seeders, commands, schedule, listeners, jobs, and services.
 - `routes/` — Route definitions (`web.go`, `api.go`, `channels.go`).
 - `handlers/` — Request handler packages organized by resource.
+- `actions/` — Use cases: every business rule and every database write, grouped by domain file. Also holds the AI assistant (`assistant.go`, `assistant_tools.go`, `conversations.go`).
+- `docs/` — Project guides: `ARCHITECTURE.md` (layers and patterns), `GUIDE.md`, `AI.md`, `DEPLOY.md`.
 - `models/` — Database models (and `CurrentUser`).
 - `services/` — Application services built in `services.New` and accessed via `services.From(ctx)`.
 - `commands/` — Console commands and scheduled tasks.
@@ -33,6 +35,18 @@ This is a full-stack Laravel for Go application with an Inertia + React + TypeSc
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`Index`, `Show`, `Create`, `Store`, `Edit`, `Update`, `Destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler package rather than adding custom verb functions to an existing resource.
 - Write expressive, direct, idiomatic Go. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
 - Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`client.Get`, `client.Post`, etc.) with subsystem fakes (`queuetest.New`, `mailtest.New`, etc.), and test jobs, listeners, and scheduled logic directly in their own test files. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
+
+## Architecture rules
+
+This project uses the Action pattern in layers, with events and listeners for side effects. Full reference: `docs/ARCHITECTURE.md`. These rules override the framework skill where it is looser (the skill only extracts actions when reused; here every write and business rule is an action).
+
+- Every business rule and every database write (`model.Create`, `model.Update`, `model.Delete`, …) lives in `actions/`. Seeders, factories, and tests are the only exceptions.
+- Entry points are thin adapters that take input, call an action, and return output: handlers (validate, authorize, call action, respond), commands, jobs (`Handle`/`Failed` call an action), listeners, and the assistant's tools in `actions/assistant_tools.go`.
+- Handlers may run a plain read query only to display data; a read with business meaning (filters like "overdue", permissions) becomes an action, e.g. `actions.ListTasks`.
+- Actions take `context.Context` first, never `*web.Request`, and return data and `error`, never HTTP responses. Prefix names that could collide in the flat package with their domain (`RunAssistant`, `AssistantTools`).
+- Side effects belonging to another concern (emails, notifications, external APIs, AI) don't go inside the action that causes them: react with a listener on the model event (`model.Created[T]`, `model.Updated[T]` with `e.Changed(...)`, `model.Deleted[T]`) or an event in `events/`, registered in `listeners.All`. Slow or external work goes through a job (`laravel.ListenQueued`).
+- Listeners are one or a few lines: filter the event, then call an action or return a job.
+- Model hooks (`Creating`, `Updating`, `Deleting`) are only for the record's own consistency inside the transaction, never for side effects.
 
 ## Skills
 
