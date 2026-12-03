@@ -9,6 +9,8 @@
         "build": "vp build",
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
+        "test": "go tool gotestsum --format testdox ./tests/...",
+        "test:watch": "go tool gotestsum --watch --format testdox ./tests/...",
         "types:check": "tsc --noEmit",
         "check": "vp check",
         "check:fix": "vp check --fix"
@@ -24,12 +26,10 @@
         "react-dom": "^19.3.0",
         "tailwindcss": "^4.3.3",
         "typescript": "^5.9.3",
-        "vgpu": "^0.6.0",
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
     },
     "devDependencies": {
         "@types/node": "^22.13.5",
-        "@vgpu/wgsl": "^0.6.0",
         "concurrently": "^10.0.6",
         "laravel-vite-plugin": "^3.2.0",
         "nodemon": "3.1.11",

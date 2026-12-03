@@ -61,3 +61,11 @@ func TestUsersCanLogOut(t *testing.T) {
 
 	client.ActingAs(&user).Post("/logout", nil).AssertRedirect("/login").AssertGuest()
 }
+
+func TestTheHomePageGoesToLogin(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+
+	client.Get("/").AssertRedirect("/login")
+	client.ActingAs(&user).Get("/login").AssertRedirect("/dashboard")
+}

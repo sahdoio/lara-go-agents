@@ -16,11 +16,10 @@ import (
 	"app/handlers/sessions"
 	"app/handlers/tasks"
 	"app/handlers/users"
-	"app/handlers/welcome"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
-	route.Get("/", welcome.Show)
+	route.Redirect("/", "/login")
 
 	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
 		route.Get("/login", sessions.Create).Name("login")
