@@ -1,34 +1,169 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# lara-go-agents
 
-## About Laravel
+Uma aplicação web full-stack em **Go** com um **agente de IA** que gerencia tarefas por conversa, rodando com **Llama local e de graça** via Ollama.
 
-Laravel for Go is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+Feita com [Laravel for Go](https://laravel.com/go/docs) (backend), **React + Inertia + Tailwind** (telas) e [LangChainGo](https://github.com/tmc/langchaingo) (IA).
 
-- [Simple, fast routing engine](https://laravel.com/go/docs/routing).
-- Expressive [request validation](https://laravel.com/go/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/go/docs/session) and [cache](https://laravel.com/go/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/go/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/go/docs/migrations).
-- [Robust background job processing](https://laravel.com/go/docs/queues).
-- [Concurrent task management](https://laravel.com/go/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/go/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/go/docs/broadcasting).
-- Modern full-stack frontend integration with [Inertia](https://laravel.com/go/docs/inertia).
+> "Crie a tarefa *Revisar deploy* no projeto Infra para mim, para sexta."
+> O agente procura o projeto, descobre quem é "mim", resolve "sexta" para uma data, cria a tarefa e você recebe um e-mail.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## O que tem aqui
 
-## Learning Laravel
+| | |
+|---|---|
+| 🔐 **Login** | Autenticação por sessão, com proteção contra força bruta |
+| 👥 **Usuários** | CRUD completo; cada usuário novo recebe um e-mail de boas-vindas escrito pela IA |
+| ✅ **Projetos e tarefas** | Status, responsável, prazo e filtro de atrasadas; quem recebe uma tarefa é avisado por e-mail |
+| 🤖 **Assistente** | Chat com um agente que lê e altera projetos e tarefas usando *tools* |
+| 🔔 **Notificações** | Registro de tudo que foi enviado, com fila, retries e status |
 
-Laravel for Go has extensive and thorough [documentation](https://laravel.com/go/docs), making it a breeze to get started with the framework. If you're new to Laravel for Go, start with the [installation guide](https://laravel.com/go/docs/installation).
+### Como é organizado
 
-## Code of Conduct
+O projeto segue o **Action Pattern** em camadas, com eventos e listeners:
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+```
+handlers / commands / jobs / listeners / tools do agente   ← só adaptam a entrada
+                         │
+                         ▼
+                     actions/                              ← todas as regras de negócio e escritas
+                         │
+                         ▼
+            models / mails / services                      ← domínio e infraestrutura
+```
 
-## Security Vulnerabilities
+Criar uma tarefa pela tela ou pelo agente passa pela mesma `actions.CreateTask`, e o e-mail sai por um listener do evento `model.Created[Task]`. Detalhes em [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## Stack
 
-## License
+| Camada | Tecnologia |
+|---|---|
+| Backend | Go 1.27 + Laravel for Go |
+| Frontend | React 19, TypeScript, Inertia 3, Tailwind 4, Vite+ |
+| Banco | PostgreSQL 17 (Docker) |
+| Fila e cache | Banco de dados (Redis disponível no Docker) |
+| E-mail local | Mailpit (Docker) |
+| IA | LangChainGo + Llama 3.1 no Ollama (ou Groq / Claude) |
 
-Laravel for Go is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## Pré-requisitos
+
+- [Go](https://go.dev/dl/) **1.27+**
+- [Node.js](https://nodejs.org/) **22.18+, 24.11+ ou 26+**
+- [Docker](https://www.docker.com/) com Docker Compose
+- [Ollama](https://ollama.com/download)
+
+## Rodando passo a passo
+
+**1. Configure o ambiente**
+
+```bash
+cp .env.example .env
+go run . key:generate
+```
+
+O `.env.example` já vem pronto para rodar local, com Ollama como provedor de IA.
+
+**2. Suba o banco, o Redis e o Mailpit**
+
+```bash
+docker compose up -d
+```
+
+**3. Instale as dependências do frontend**
+
+```bash
+npm install
+```
+
+**4. Baixe o modelo de IA** (uma vez só, ~4,9 GB)
+
+```bash
+ollama pull llama3.1
+```
+
+Confira que o Ollama está rodando: `ollama list` deve mostrar `llama3.1`. O app do Ollama para Mac já deixa o servidor ligado; senão, rode `ollama serve` em outro terminal.
+
+**5. Crie as tabelas e os dados de exemplo**
+
+```bash
+go run . migrate --seed
+```
+
+**6. Inicie a aplicação**
+
+```bash
+npm run dev
+```
+
+Isso sobe juntos, com recarga automática: o servidor Go, o worker da fila (que envia os e-mails) e o Vite (frontend).
+
+**7. Use**
+
+| O quê | Onde |
+|---|---|
+| Aplicação | http://localhost:8001, login `test@example.com` / `password` |
+| E-mails enviados | http://localhost:8025 (Mailpit) |
+
+Abra **Assistant** no menu e experimente:
+
+- *"Quais tarefas estão atrasadas?"*
+- *"Crie o projeto Marketing"*
+- *"Crie a tarefa Revisar deploy no Infra para mim, para sexta"*
+- *"Marque a tarefa do footer como concluída"*
+
+> Se o Ollama estiver desligado, o app continua funcionando: o chat avisa que não conseguiu falar com o modelo e o e-mail de boas-vindas usa um texto fixo.
+
+## Portas
+
+| Serviço | Porta |
+|---|---|
+| Aplicação | 8001 |
+| PostgreSQL | 5433 |
+| Redis | 6382 |
+| Mailpit (SMTP / caixa de entrada) | 1025 / 8025 |
+| Ollama | 11434 |
+
+## Comandos do dia a dia
+
+| Comando | Para quê |
+|---|---|
+| `npm run dev` | Rodar tudo em desenvolvimento |
+| `go test ./...` | Testes (não chamam a IA de verdade) |
+| `go vet ./...` / `gofmt -w .` | Verificar / formatar o Go |
+| `npm run types:check` / `npm run check` | Verificar tipos / lint do frontend |
+| `go run . migrate:fresh --seed` | Recriar o banco do zero |
+| `go run . route:list` | Listar as rotas |
+| `go run . list` | Todos os comandos disponíveis |
+
+Com a CLI `laravel` instalada, `laravel <comando>` equivale a `go run . <comando>`.
+
+## Trocar o modelo de IA
+
+No `.env`:
+
+```env
+AI_PROVIDER=ollama      # ollama | groq | anthropic | none
+AI_MODEL=llama3.1
+```
+
+| Provedor | Custo | Observação |
+|---|---|---|
+| `ollama` | Grátis, local | Padrão. Outros modelos com tools: `llama3.2`, `llama3.3`, `qwen2.5` |
+| `groq` | Plano gratuito | Llama 70B na nuvem; precisa de `AI_API_KEY` |
+| `anthropic` | Pago | Claude; precisa de `AI_API_KEY` |
+| `none` | — | IA desligada |
+
+Mais em [docs/AI.md](docs/AI.md).
+
+## Documentação
+
+| Documento | Conteúdo |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Camadas, Action Pattern, eventos e listeners, checklist de funcionalidade nova |
+| [docs/AI.md](docs/AI.md) | LangChainGo, o agente, as tools e como adicionar uma |
+| [docs/GUIDE.md](docs/GUIDE.md) | Tour completo: rotas, telas, notificações, banco |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | Como colocar em produção |
+| [AGENTS.md](AGENTS.md) | Regras para agentes de código (Claude Code, etc.) |
+
+## Licença
+
+[MIT](LICENSE.md)
