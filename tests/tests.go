@@ -12,7 +12,7 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	with = append([]laraveltest.Option{
 		laraveltest.Env(map[string]string{
 			"APP_ENV":              "testing",
-			"ANTHROPIC_API_KEY":    "",
+			"AI_PROVIDER":          "none",
 			"APP_DEBUG":            "true",
 			"BCRYPT_ROUNDS":        "4",
 			"BROADCAST_CONNECTION": "discard",

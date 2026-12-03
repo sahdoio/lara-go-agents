@@ -2,16 +2,18 @@ package services
 
 import (
 	"context"
+	"log/slog"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 
 	"github.com/tmc/langchaingo/llms"
 	"github.com/tmc/langchaingo/llms/anthropic"
+	"github.com/tmc/langchaingo/llms/openai"
 )
 
 type Services struct {
-	// LLM is nil when no ANTHROPIC_API_KEY is set, so features fall back to static text...
+	// LLM is nil when AI_PROVIDER is empty or "none", so features fall back to static text...
 	LLM llms.Model
 }
 
@@ -23,19 +25,64 @@ func From(ctx context.Context) *Services {
 	return laravel.ServicesOf[*Services](ctx)
 }
 
+// newLLM picks the model from AI_PROVIDER:
+//
+//   - ollama: Llama running locally with Ollama, free (default model llama3.1)
+//   - groq: Llama hosted by Groq, free tier with an API key (default model llama-3.3-70b-versatile)
+//   - anthropic: Claude (default model claude-opus-5-5)
+//
+// Ollama and Groq are reached through their OpenAI-compatible API, because
+// LangChainGo's openai client sends tool definitions and its ollama client doesn't.
 func newLLM(env *config.Env) llms.Model {
-	key := env.String("ANTHROPIC_API_KEY", "")
-	if key == "" {
+	provider := env.String("AI_PROVIDER", "none")
+	key := env.String("AI_API_KEY", "")
+
+	var llm llms.Model
+	var err error
+	switch provider {
+	case "", "none":
+		return nil
+	case "ollama":
+		llm, err = openai.New(
+			openai.WithBaseURL(setting(env, "AI_BASE_URL", "http://localhost:11434/v1")),
+			openai.WithToken("ollama"), // Ollama ignores it, but the client requires one
+			openai.WithModel(setting(env, "AI_MODEL", "llama3.1")),
+		)
+	case "groq":
+		if key == "" {
+			return nil
+		}
+		llm, err = openai.New(
+			openai.WithBaseURL(setting(env, "AI_BASE_URL", "https://api.groq.com/openai/v1")),
+			openai.WithToken(key),
+			openai.WithModel(setting(env, "AI_MODEL", "llama-3.3-70b-versatile")),
+		)
+	case "anthropic":
+		if key == "" {
+			return nil
+		}
+		llm, err = anthropic.New(
+			anthropic.WithToken(key),
+			anthropic.WithModel(setting(env, "AI_MODEL", "claude-opus-5-5")),
+		)
+	default:
+		slog.Warn("Unknown AI_PROVIDER; AI features are off.", "provider", provider)
 		return nil
 	}
 
-	llm, err := anthropic.New(
-		anthropic.WithToken(key),
-		anthropic.WithModel(env.String("AI_MODEL", "claude-opus-5-5")),
-	)
 	if err != nil {
+		slog.Warn("Couldn't create the LLM client; AI features are off.", "provider", provider, "error", err)
 		return nil
 	}
 
 	return llm
+}
+
+// setting reads key, using fallback when it's missing or left empty in .env.
+func setting(env *config.Env, key, fallback string) string {
+	if value := env.String(key, ""); value != "" {
+		return value
+	}
+
+	return fallback
 }
